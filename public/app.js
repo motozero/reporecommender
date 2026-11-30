@@ -98,9 +98,9 @@ function card(r, i) {
       </div>
       <a class="name" href="${escapeAttr(r.url)}" target="_blank" rel="noopener" data-repo="${escapeAttr(r.fullName)}">${escapeHtml(r.fullName)}</a>
       <span class="lang">${escapeHtml(r.language || "")}</span>
-      <p class="line"><b>What:</b> ${escapeHtml(r.whatIsIt || "")}</p>
-      <p class="line"><b>Why:</b> ${escapeHtml(r.why || "")}</p>
-      <p class="line"><b>How:</b> ${escapeHtml(r.how || "")}</p>
+      <p class="line"><b>What:</b> ${inlineMarkdown(r.whatIsIt || "")}</p>
+      <p class="line"><b>Why:</b> ${inlineMarkdown(r.why || "")}</p>
+      <p class="line"><b>How:</b> ${inlineMarkdown(r.how || "")}</p>
       <div class="ratings">
         ${ratingRow("Ease", r.ratings.easeOfUse)}
         ${ratingRow("Impact", r.ratings.impact)}
@@ -273,7 +273,9 @@ if (chatModal) {
         body: JSON.stringify({ visitorId: visitorId(), sessionId: chatSession, repo: chatRepo, input: lastInput, goal: lastGoal, message: text }),
       });
       const data = await res.json();
-      thinking.textContent = res.ok ? data.reply || "(no reply)" : data.error || "Something went wrong.";
+      // replyHtml is rendered on the server from the model's Markdown, escaped first.
+      if (res.ok && data.replyHtml) thinking.innerHTML = data.replyHtml;
+      else thinking.textContent = res.ok ? data.reply || "(no reply)" : data.error || "Something went wrong.";
     } catch (_) {
       thinking.textContent = "Could not reach the chat service.";
     }
@@ -296,4 +298,11 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) {
   return escapeHtml(s);
+}
+// Card text can carry `code` and **bold** from the model. Escape first, then
+// add only those two tags.
+function inlineMarkdown(s) {
+  return escapeHtml(s)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
 }

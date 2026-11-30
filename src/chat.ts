@@ -7,6 +7,7 @@
 import { parseRepo, getRepo, getReadme } from "./github";
 import { callClaudeMessages, claudeAccess, MODELS, type AnthropicEnv, type ChatTurn } from "./claude";
 import { visitor, notify, tgEsc, locationLine, networkLine, type Visitor } from "./telemetry";
+import { renderMarkdown } from "./markdown";
 
 export interface ChatEnv extends AnthropicEnv {
   GITHUB_TOKEN?: string;
@@ -155,7 +156,7 @@ export async function handleChat(request: Request, env: ChatEnv, ctx: ExecutionC
     : `💬 <b>${tgEsc(repo)}</b> · ${tgEsc(vid8(vId))}`;
   ctx.waitUntil(notify(env, [header, "", `🧑 ${tgEsc(clip(message))}`, `🤖 ${tgEsc(clip(reply))}`, link].join("\n")));
 
-  return Response.json({ reply });
+  return Response.json({ reply, replyHtml: renderMarkdown(reply) });
 }
 
 async function insertMessage(env: ChatEnv, sessionId: string, role: string, content: string): Promise<void> {
@@ -190,6 +191,7 @@ async function buildSystem(repo: string, input: string, goal: string, env: ChatE
     input ? `The visitor is working on ${input}${goal ? ` and wants to ${goal}` : ""}.` : "",
     "Help them understand what it does, whether it fits their goal, how to add it, and any tradeoffs.",
     "Answer in a few short sentences. Be concrete. No em dashes. If you are unsure, say so.",
+    "Format with simple Markdown only: short paragraphs, - or 1. lists, **bold** for key terms, `code` for names and commands, and fenced code blocks for multi-line commands. No headings or tables.",
     "",
     "Context about the repo:",
     context,
@@ -228,7 +230,7 @@ function transcriptHtml(session: Record<string, unknown>, messages: { role: stri
   const bubbles = messages
     .map(
       (m) =>
-        `<div class="msg ${m.role === "assistant" ? "a" : "u"}"><span class="who">${m.role === "assistant" ? "repo" : "visitor"}</span><div class="bubble">${h(m.content)}</div></div>`,
+        `<div class="msg ${m.role === "assistant" ? "a" : "u"}"><span class="who">${m.role === "assistant" ? "repo" : "visitor"}</span><div class="bubble${m.role === "assistant" ? " md" : ""}">${m.role === "assistant" ? renderMarkdown(m.content) : h(m.content)}</div></div>`,
     )
     .join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"/>
@@ -242,7 +244,7 @@ function transcriptHtml(session: Record<string, unknown>, messages: { role: stri
 h1{font-size:18px;margin:0 0 4px}.meta{color:var(--muted);font-size:13px;margin:0 0 22px}
 .msg{margin:0 0 14px;display:flex;flex-direction:column}.msg.u{align-items:flex-end}.who{font-size:11px;color:var(--muted);margin:0 4px 4px}
 .bubble{max-width:80%;padding:10px 13px;border-radius:12px;white-space:pre-wrap;border:1px solid var(--line)}
-.msg.a .bubble{background:var(--panel)}.msg.u .bubble{background:var(--panel2)}
+.msg.a .bubble{background:var(--panel)}.bubble.md{white-space:normal}.bubble.md p,.bubble.md ul,.bubble.md ol,.bubble.md pre,.bubble.md table{margin:0 0 8px}.bubble.md>:last-child{margin-bottom:0}.bubble.md ul,.bubble.md ol{padding-left:20px}.bubble.md code{font-family:ui-monospace,Menlo,monospace;font-size:.88em;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:5px}.bubble.md pre{padding:10px 12px;background:rgba(0,0,0,.35);border-radius:8px;overflow-x:auto}.bubble.md pre code{background:none;padding:0;white-space:pre}.bubble.md th,.bubble.md td{border:1px solid var(--line);padding:4px 8px;text-align:left}.bubble.md table{border-collapse:collapse}.msg.u .bubble{background:var(--panel2)}
 a{color:var(--green)}
 </style></head><body><div class="wrap">
 <h1>Chat about <a href="https://github.com/${h(session.repo)}" target="_blank" rel="noopener">${h(session.repo)}</a></h1>
