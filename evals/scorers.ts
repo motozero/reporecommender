@@ -118,13 +118,13 @@ export function recall(c: EvalCase, r: RecommendResult): Score & { covered: numb
 // reason. We hand a model the source, the goal, and each recommendation's
 // reasoning, with a rubric, and ask it to rate genuine fit 1..5.
 //
-// Caveat worth knowing (and worth saying out loud in a review): the engine
-// writes the "why" with Sonnet, so judging with Sonnet is partly self-evaluation
-// and models tend to favour their own output. JUDGE_MODEL is therefore separate
-// from the engine's model and easy to point at a more independent model.
+// Caveat worth knowing (and worth saying out loud in a review): judging with the
+// same model that wrote the "why" is partly self-evaluation, and models tend to
+// favour their own output. The engine now writes it with Opus 5.5, so the judge
+// stays on Sonnet 4.6, which also keeps scores comparable with earlier runs.
 // ---------------------------------------------------------------------------
 
-export const JUDGE_MODEL = MODELS.sonnet;
+export const JUDGE_MODEL = "claude-sonnet-4-6";
 
 export async function judgeFit(
   c: EvalCase,
@@ -160,7 +160,7 @@ export async function judgeFit(
     'Return JSON: {"scores": [{"fullName": "...", "score": 1-5, "reason": "short"}]}',
   ].join("\n");
 
-  const text = await callClaude({ apiKey, model: JUDGE_MODEL, system, user, maxTokens: 900, temperature: 0 });
+  const text = await callClaude({ access: { via: "direct", apiKey }, feature: "judge", model: JUDGE_MODEL, system, user, maxTokens: 900, temperature: 0 });
   const parsed = extractJson<{ scores: { fullName: string; score: number; reason: string }[] }>(text);
   const perRepo = (parsed.scores ?? []).map((s) => ({
     fullName: s.fullName,

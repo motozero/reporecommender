@@ -1,4 +1,5 @@
 import { recommend, type EngineEnv } from "./engine";
+import { claudeAccess } from "./claude";
 import { RecommenderMCP } from "./mcp";
 import { handleEvent, handleChat, renderTranscript } from "./chat";
 import { handleAdmin } from "./admin";
@@ -32,7 +33,7 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      return Response.json({ ok: true, service: "reporecommender", version: "0.5.0" });
+      return Response.json({ ok: true, service: "reporecommender", version: "0.5.0", claudeVia: claudeAccess(env)?.via ?? null });
     }
 
     if (url.pathname === "/api/recommend" && request.method === "POST") {
@@ -83,8 +84,8 @@ async function handleRecommend(request: Request, env: Env, ctx: ExecutionContext
   if (!repoUrl) return Response.json({ error: "repoUrl is required." }, { status: 400 });
   if (!goal) return Response.json({ error: "goal is required." }, { status: 400 });
   if (goal.length > 300) return Response.json({ error: "goal is too long (max 300 chars)." }, { status: 400 });
-  if (!env.ANTHROPIC_API_KEY) {
-    return Response.json({ error: "Server is missing ANTHROPIC_API_KEY." }, { status: 500 });
+  if (!claudeAccess(env)) {
+    return Response.json({ error: "Server has no Claude access. Bind AI with AI_GATEWAY_ID or set ANTHROPIC_API_KEY." }, { status: 500 });
   }
 
   // Someone is trying the tool. Record who (geo, network, device) and ping

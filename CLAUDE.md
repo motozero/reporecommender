@@ -23,15 +23,18 @@ This repo is also a teaching artifact: a disciplined Claude Code build with a le
 - Run: `npm run dev` (wrangler dev), `npm run typecheck`, `npm run deploy`.
 - After changing `wrangler.jsonc`, run `npm run cf-typegen`.
 - Read config from `env` bindings, never from module globals.
+- Claude calls go through the `reporecommender-com` AI Gateway binding. The gateway stores the
+  Anthropic key (BYOK), and `ANTHROPIC_API_KEY` is an optional fallback. `src/claude.ts` is the only
+  place that talks to the provider.
 
-## Models (tiering)
+## Models
 
-- Use Claude Haiku for cheap, high volume work: extracting a repo's purpose and stack from its
-  README, and pulling search keywords.
-- Use Claude Sonnet for reasoning: ranking candidates and writing the per repo "why it fits THIS
-  project" plus the ease and impact ratings.
-- Escalate to Opus or Fable only when Sonnet visibly struggles. Note the choice in a code comment so
-  the cost story stays legible.
+- Every Claude call runs on Claude Opus 5.5 (`claude-opus-5-5`), covering extraction, ranking, and
+  repo chat. This replaced the Haiku plus Sonnet tiering in November 2026 to get the strongest
+  reasoning on every step. It costs more and is slower per search, and the AI Gateway spend limit
+  caps the cost.
+- The model ids live in `MODELS` in `src/claude.ts`. To return to tiering, point `extract` at Haiku
+  and `reason` at Sonnet, and note the choice in a code comment so the cost story stays legible.
 
 ## Writing style (user-facing copy)
 

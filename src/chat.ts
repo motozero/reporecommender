@@ -5,11 +5,10 @@
 // No email or login: visitor_id is a random id the browser keeps in localStorage.
 
 import { parseRepo, getRepo, getReadme } from "./github";
-import { callClaudeMessages, MODELS, type ChatTurn } from "./claude";
+import { callClaudeMessages, claudeAccess, MODELS, type AnthropicEnv, type ChatTurn } from "./claude";
 import { visitor, notify, tgEsc, locationLine, networkLine, type Visitor } from "./telemetry";
 
-export interface ChatEnv {
-  ANTHROPIC_API_KEY: string;
+export interface ChatEnv extends AnthropicEnv {
   GITHUB_TOKEN?: string;
   DB: D1Database;
   TELEGRAM_BOT_TOKEN?: string;
@@ -80,7 +79,10 @@ export async function handleChat(request: Request, env: ChatEnv, ctx: ExecutionC
     return Response.json({ error: "sessionId, repo, and message are required." }, { status: 400 });
   }
   if (message.length > 2000) return Response.json({ error: "Message is too long." }, { status: 400 });
-  if (!env.ANTHROPIC_API_KEY) return Response.json({ error: "Server is missing ANTHROPIC_API_KEY." }, { status: 500 });
+  const access = claudeAccess(env);
+  if (!access) {
+    return Response.json({ error: "Server has no Claude access. Bind AI with AI_GATEWAY_ID or set ANTHROPIC_API_KEY." }, { status: 500 });
+  }
 
   const v = visitor(request);
   const vId = (body.visitorId ?? "").slice(0, 64);
@@ -125,8 +127,8 @@ export async function handleChat(request: Request, env: ChatEnv, ctx: ExecutionC
   try {
     const system = await buildSystem(repo, input, goal, env);
     reply = await callClaudeMessages({
-      apiKey: env.ANTHROPIC_API_KEY,
-      model: MODELS.sonnet,
+      access,
+      model: MODELS.reason,
       system,
       messages: [...history, { role: "user" as const, content: message }].slice(-12),
       maxTokens: 700,

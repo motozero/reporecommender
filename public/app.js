@@ -49,7 +49,7 @@ async function run(repoUrl, goal) {
   lastInput = repoUrl;
   lastGoal = goal;
   setBusy(true);
-  showStatus("Reading your site, then searching GitHub for projects that add this. This takes a few seconds.");
+  showStatus("Reading your site, then searching GitHub for projects that add this. This takes about 20 seconds.");
   sourceEl.hidden = true;
   resultsEl.innerHTML = "";
 

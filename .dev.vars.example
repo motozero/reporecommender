@@ -2,7 +2,9 @@
 # NEVER commit .dev.vars or real keys. In production these are set with
 # `wrangler secret put <NAME>`, not stored in the repo. See lessons/14-secrets-and-keys.md.
 
-# Anthropic API key for the recommendation engine (console.anthropic.com).
+# Optional Anthropic API key (console.anthropic.com). The Worker calls Claude through the
+# reporecommender-com AI Gateway, which stores the key (BYOK), so this is only a fallback
+# for the Worker. The Node eval harness calls Claude directly and needs it.
 ANTHROPIC_API_KEY=sk-ant-xxxxxxxx
 
 # GitHub personal access token, read-only public scope, for search rate limits.

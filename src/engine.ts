@@ -15,10 +15,10 @@ import {
   getCommitsSince,
   type RepoMeta,
 } from "./github";
-import { callClaude, extractJson, MODELS } from "./claude";
+import { callClaude, claudeAccess, extractJson, MODELS, type AnthropicEnv, type ClaudeAccess } from "./claude";
 
-export interface EngineEnv {
-  ANTHROPIC_API_KEY: string;
+// AnthropicEnv carries the AI binding, AI_GATEWAY_ID, and the optional ANTHROPIC_API_KEY fallback.
+export interface EngineEnv extends AnthropicEnv {
   GITHUB_TOKEN?: string;
 }
 
@@ -61,16 +61,17 @@ export async function recommend(
   goal: string,
   env: EngineEnv,
 ): Promise<RecommendResult> {
-  const key = env.ANTHROPIC_API_KEY;
+  const access = claudeAccess(env);
+  if (!access) throw new Error("Server has no Claude access. Bind AI with AI_GATEWAY_ID or set ANTHROPIC_API_KEY.");
   const token = env.GITHUB_TOKEN || undefined;
 
-  const ctx = await analyzeSource(input, goal, key, token);
+  const ctx = await analyzeSource(input, goal, access, token);
   const source = { fullName: ctx.fullName, kind: ctx.kind, purpose: ctx.purpose, stack: ctx.stack };
 
   const candidates = await gatherCandidates(ctx, goal, token);
   if (candidates.length === 0) return { source, goal, recommendations: [] };
 
-  const recommendations = await curate(ctx, goal, candidates, key);
+  const recommendations = await curate(ctx, goal, candidates, access);
   // Objective metrics come straight from GitHub, only for the final picks, to
   // keep the per-request call count small.
   await enrichMetrics(recommendations, token);
@@ -78,18 +79,18 @@ export async function recommend(
 }
 
 // Step 1: figure out what the input is (repo or website) and extract purpose,
-// stack, and search queries with Haiku.
+// stack, and search queries (MODELS.extract, Opus 5.5).
 async function analyzeSource(
   input: string,
   goal: string,
-  key: string,
+  access: ClaudeAccess,
   token?: string,
 ): Promise<SourceContext> {
   const repo = parseRepo(input);
   if (repo) {
     const meta = await getRepo(repo.owner, repo.repo, token);
     const readme = await getReadme(repo.owner, repo.repo, token);
-    const analysis = await analyzeRepo(meta, readme, goal, key);
+    const analysis = await analyzeRepo(meta, readme, goal, access);
     return {
       ...analysis,
       fullName: meta.fullName,
@@ -101,7 +102,7 @@ async function analyzeSource(
 
   if (looksLikeUrl(input)) {
     const site = await fetchSite(input);
-    const analysis = await analyzeSite(site, goal, key);
+    const analysis = await analyzeSite(site, goal, access);
     return { ...analysis, fullName: site.host, kind: "website" };
   }
 
@@ -112,7 +113,7 @@ async function analyzeRepo(
   meta: RepoMeta,
   readme: string,
   goal: string,
-  apiKey: string,
+  access: ClaudeAccess,
 ): Promise<Analysis> {
   const system = "You analyze a GitHub repo and return strict JSON only. No prose, no code fences.";
   const user = [
@@ -128,13 +129,13 @@ async function analyzeRepo(
     "",
     jsonInstruction("what this repo does"),
   ].join("\n");
-  return parseAnalysis(await callClaude({ apiKey, model: MODELS.haiku, system, user, maxTokens: 500 }));
+  return parseAnalysis(await callClaude({ access, feature: "analyze", model: MODELS.extract, system, user, maxTokens: 500 }));
 }
 
 async function analyzeSite(
   site: { host: string; title: string; text: string },
   goal: string,
-  apiKey: string,
+  access: ClaudeAccess,
 ): Promise<Analysis> {
   const system = "You analyze a website and return strict JSON only. No prose, no code fences.";
   const user = [
@@ -148,7 +149,7 @@ async function analyzeSite(
     "",
     jsonInstruction("what this site or project is"),
   ].join("\n");
-  return parseAnalysis(await callClaude({ apiKey, model: MODELS.haiku, system, user, maxTokens: 500 }));
+  return parseAnalysis(await callClaude({ access, feature: "analyze", model: MODELS.extract, system, user, maxTokens: 500 }));
 }
 
 function jsonInstruction(purposeHint: string): string {
@@ -277,12 +278,12 @@ export function looksLikeNonTool(meta: { fullName: string; description?: string 
   return NON_TOOL_PATTERN.test(`${meta.fullName} ${meta.description ?? ""}`);
 }
 
-// Step 3: rank and write the per-repo rationale + ratings with Sonnet.
+// Step 3: rank and write the per-repo rationale + ratings (MODELS.reason, Opus 5.5).
 async function curate(
   ctx: SourceContext,
   goal: string,
   candidates: RepoMeta[],
-  apiKey: string,
+  access: ClaudeAccess,
 ): Promise<Recommendation[]> {
   const list = candidates
     .map((c, i) => `${i + 1}. ${c.fullName} | ${c.stars} stars | ${c.language ?? "?"} | updated ${relativeAge(c.pushedAt)} | ${c.description ?? ""}`)
@@ -319,7 +320,7 @@ async function curate(
     "",
     'Return JSON shaped as {"recommendations": [ ... ]}.',
   ].join("\n");
-  const text = await callClaude({ apiKey, model: MODELS.sonnet, system, user, maxTokens: 2200 });
+  const text = await callClaude({ access, feature: "rank", model: MODELS.reason, system, user, maxTokens: 2200 });
   const parsed = extractJson<{
     recommendations: {
       fullName: string;
