@@ -46,6 +46,86 @@
           else's), say hi on the <a href="/contact">contact page</a>.</p>
       </article>
 
+      <section class="arch" aria-labelledby="how-it-works">
+        <h2 id="how-it-works">How it works</h2>
+        <p class="arch-lede">Two ways in, one engine, one Cloudflare Worker.</p>
+        <figure class="arch-figure">
+          <div class="arch-diagram">
+            <div class="arch-grid arch-cols-2">
+              <div class="arch-node">
+                <strong>You, in a browser</strong>
+                <span>Search and repo chat on this site</span>
+              </div>
+              <div class="arch-node">
+                <strong>Your AI agent</strong>
+                <span>Claude Code, Claude Desktop, or any MCP client</span>
+              </div>
+            </div>
+            <div class="arch-grid arch-cols-2" aria-hidden="true">
+              <span class="arch-link">HTTPS</span>
+              <span class="arch-link">MCP</span>
+            </div>
+            <div class="arch-node arch-cf arch-worker">
+              <strong>Cloudflare Worker</strong>
+              <div class="arch-grid arch-cols-2">
+                <span class="arch-pill">Website and API</span>
+                <span class="arch-pill">MCP server on a Durable Object</span>
+              </div>
+              <div class="arch-grid arch-cols-2" aria-hidden="true">
+                <span class="arch-link arch-link-short"></span>
+                <span class="arch-link arch-link-short"></span>
+              </div>
+              <div class="arch-engine">
+                <strong>One shared engine</strong>
+                <ol class="arch-steps">
+                  <li>Read the repo or site</li>
+                  <li>Search GitHub</li>
+                  <li>Rank and explain</li>
+                  <li>Add live GitHub stats</li>
+                </ol>
+              </div>
+            </div>
+            <div class="arch-grid arch-cols-3 arch-fanout" aria-hidden="true">
+              <span class="arch-link"></span>
+              <span class="arch-link"></span>
+              <span class="arch-link"></span>
+            </div>
+            <div class="arch-grid arch-cols-3">
+              <div class="arch-stack">
+                <div class="arch-node arch-cf">
+                  <strong>Cloudflare AI Gateway</strong>
+                  <span>Holds the Anthropic key, logs every call, caps daily spend</span>
+                </div>
+                <span class="arch-link" aria-hidden="true"></span>
+                <div class="arch-node">
+                  <strong>Claude Opus 5.5</strong>
+                  <span>Reads, ranks, explains, and chats</span>
+                </div>
+              </div>
+              <div class="arch-node">
+                <strong>GitHub API</strong>
+                <span>Repos, READMEs, search, and activity</span>
+              </div>
+              <div class="arch-node arch-cf">
+                <strong>Cloudflare D1</strong>
+                <span>Searches, clicks, and chats</span>
+              </div>
+            </div>
+          </div>
+          <figcaption>Green outlines are Cloudflare products.</figcaption>
+        </figure>
+        <div class="prose">
+          <p>Whichever way you come in, the request lands in the same Worker and runs the same four
+            steps. Claude reads your repo or site and works out what it does and what it is built with.
+            GitHub search pulls candidates from that stack. Claude ranks them and writes why each one
+            fits, and the activity numbers on every card are read live from the GitHub API.</p>
+          <p>Every Claude call goes through Cloudflare AI Gateway. The gateway holds the Anthropic key,
+            logs each call by step, and stops spending at a daily limit. D1 keeps searches, clicks, and
+            chat history.</p>
+          <p>Want it inside your own agent? Add <code>https://reporecommender.com/mcp</code> as a remote
+            MCP server in Claude Code or any MCP client, then ask for recommendations in plain English.</p>
+        </div>
+      </section>
       <p class="page-cta"><a href="/">Try the tool</a> or
         <a href="https://github.com/motozero/reporecommender" target="_blank" rel="noopener">read the source</a>.</p>
     </main>
