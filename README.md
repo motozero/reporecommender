@@ -30,12 +30,19 @@ The caller decides the interface: software uses the API, agents use MCP.
 
 The request flow, end to end:
 
-![Request flow: repo or website URL plus a goal, Haiku extracts purpose and queries, GitHub search ranked by stars, Sonnet ranks and writes what why and how, enrich with contributors and velocity, result cards](./lessons/assets/request-flow-handdrawn.png)
+<img src="./lessons/assets/request-flow-handdrawn.png" alt="Request flow, top to bottom. A repo or website URL plus a goal, Opus 5.5 extracts purpose, stack, and queries, GitHub search with several queries ranked by stars, Opus 5.5 ranks and writes what, why, and how, live GitHub stats, result cards" width="520">
+
+For a one-picture view of the live system, see the [About page](https://reporecommender.com/about#how-it-works).
 
 ## Stack
 
 Cloudflare Worker with Static Assets (the `public/` frontend) plus D1, and the Claude API for
-analysis and ranking (Haiku to extract, Sonnet to reason). TypeScript, no frontend framework.
+analysis and ranking (Claude Opus 5.5 for every step). TypeScript, no frontend framework.
+
+Claude calls go through the `reporecommender-com` Cloudflare AI Gateway, which stores the Anthropic
+key (BYOK), so the Worker sends no key of its own. `ANTHROPIC_API_KEY` is an optional fallback for
+when the gateway cannot use its stored key, and the eval harness needs it because it calls Claude
+directly.
 
 ## Local development
 
@@ -74,6 +81,12 @@ latency; [subagents](./lessons/11-subagents.md); [hooks](./lessons/12-hooks.md);
 [integrations, email and notifications](./lessons/21-integrations-email-and-notifications.md);
 [building an AI chat feature](./lessons/22-ai-chat-feature.md);
 [anonymous analytics and an admin dashboard](./lessons/23-analytics-and-admin.md).
+
+**Running it for real:** keys, costs, model upgrades, and showing your work.
+[One front door for every Claude call](./lessons/24-ai-gateway.md);
+[upgrading the model, and what broke](./lessons/25-upgrading-the-model.md);
+[showing model output safely](./lessons/26-showing-model-output-safely.md);
+[showing how it works](./lessons/27-showing-how-it-works.md).
 
 ## Built with Claude Code
 

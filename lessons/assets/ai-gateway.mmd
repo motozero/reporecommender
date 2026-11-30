@@ -1,0 +1,6 @@
+graph TD
+  W["Worker sends no key"] --> GW["AI Gateway adds the key"]
+  W -. "fallback on 401, 403, 5xx" .-> C
+  GW --> C["Claude Opus 5.5"]
+  GW --> L["logs every call by step"]
+  GW --> P["rate limit, spend limit, cache"]

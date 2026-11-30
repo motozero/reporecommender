@@ -37,3 +37,11 @@ the next reader.
 - Do not put quality-sensitive, user-facing prose on the cheapest model. Measure before assuming.
 - Prompt caching and batching cut cost further on repeated or high-volume calls. Reach for them once
   the tiering is right.
+
+## Update (November 2026)
+
+The live site now runs every call on Claude Opus 5.5, extraction and ranking alike. The tiering above is
+how Repo Recommender was built and is still the right default when cost matters. This deployment trades
+a higher cost and a slower search for the strongest reasoning on every step, and the AI Gateway spend
+limit caps the cost. Going back is a two line change in `MODELS` in `src/claude.ts`. [Lesson 25](./25-upgrading-the-model.md) covers the switch and
+the two things it broke.

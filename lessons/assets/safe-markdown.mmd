@@ -1,0 +1,7 @@
+graph LR
+  R["Claude replies in Markdown"] --> E["escape it all first"]
+  E --> S["render a safe subset"]
+  S --> H["chat bubble"]
+  S --> T["transcript page"]
+  S --> K["http and https links only"]
+  R --> D["raw text saved in D1"]

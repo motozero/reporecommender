@@ -13,6 +13,10 @@ Repo Recommender needs three secrets:
 | `GITHUB_TOKEN` | the Worker, to lift the GitHub rate limit | `.dev.vars` (local), Cloudflare secret (prod) |
 | Cloudflare API token | `wrangler`, to deploy | your machine's `wrangler login`, never in the repo |
 
+**Update (November 2026).** In production, Claude calls now go through the `reporecommender-com` AI Gateway, which stores
+the Anthropic key itself (BYOK). The Worker sends no key, and the `ANTHROPIC_API_KEY` secret stays only
+as a fallback (see [lesson 24](./24-ai-gateway.md)). The rule below still holds for every key that remains.
+
 The one rule everything else follows: **a secret never lives in the repo, the git history, a log, or
 on screen.**
 
