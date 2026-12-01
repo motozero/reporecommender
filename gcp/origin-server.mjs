@@ -1,7 +1,8 @@
 // RepoRecommender origin for the Google Cloud demo.
 // Serves the static site from PUBLIC_DIR, plus GET /headers, which echoes every
-// request header so you can compare what reaches the origin directly (g.) with
-// what arrives through Cloudflare (c.). No dependencies. Node 18 or newer.
+// request header so you can compare what reaches the origin directly
+// (gcp.reporecommender.com) with what arrives through Cloudflare
+// (reporecommender.com). No dependencies. Node 18 or newer.
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";

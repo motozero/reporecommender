@@ -2,9 +2,9 @@
 // contact messages, so the owner can see activity without clicking each Telegram
 // link. HTTP Basic auth against the ADMIN_PASSWORD secret.
 //
-// On the Cloudflare demo host (c.) the page sits behind Cloudflare Access
-// instead. index.ts verifies the Access JWT and passes the signed-in viewer in,
-// and contact details are masked there.
+// On reporecommender.com the page sits behind Cloudflare Access instead.
+// index.ts verifies the Access JWT and passes the signed-in viewer in, and
+// contact details are masked there.
 
 import { initials, maskEmail } from "./edge";
 

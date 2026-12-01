@@ -3,8 +3,3 @@
 gcp.reporecommender.com {
 	reverse_proxy 127.0.0.1:8080
 }
-
-# The old name, kept so existing links still land on the site.
-g.reporecommender.com {
-	redir https://gcp.reporecommender.com{uri} permanent
-}

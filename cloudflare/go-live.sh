@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Turns on the c. and g. demo code. Run from the repo root on your Mac:
+# Puts the protected site live from scratch. Run from the repo root on your Mac:
 #   bash cloudflare/go-live.sh
 #
 #   1. Typecheck and tests
 #   2. Turnstile secret key, pasted at wrangler's hidden prompt
 #   3. Pass signing key, loaded from the gitignored file that
 #      scripts/new-pass-key.mjs made, then that local copy is deleted
-#   4. wrangler deploy. reporecommender.com behaves exactly as before. The new
-#      code only runs for c.reporecommender.com.
+#   4. wrangler deploy
 #   5. The new pages onto both Google Cloud VMs, straight from this folder
 #
 # Safe to re-run. Secrets never print, and nothing is committed or pushed.
@@ -23,7 +22,7 @@ npm test >/tmp/rr-test.log 2>&1 || { tail -40 /tmp/rr-test.log; exit 1; }
 grep -E '(pass|fail) [0-9]+$' /tmp/rr-test.log || echo "Tests passed."
 
 step "Turnstile secret key"
-echo "Copy the Secret key of the 'RepoRecommender c. and g.' widget from"
+echo "Copy the Secret key of the 'RepoRecommender' widget from"
 echo "https://dash.cloudflare.com/8eed363c07a698cda288e143e9496070/turnstile and paste it below."
 npx wrangler secret put TURNSTILE_SECRET
 
@@ -43,4 +42,4 @@ step "Put the new pages on both Google Cloud VMs"
 bash gcp/update-site.sh --local
 
 step "Done"
-echo "Tell Claude it's live. Claude purges c.'s cache and runs the end-to-end checks."
+echo "Tell Claude it's live. Claude purges the cache and runs bash cloudflare/prove-it.sh."

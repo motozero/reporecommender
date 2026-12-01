@@ -38,7 +38,7 @@ async function newPassJwk(kid = "rr-pass-test"): Promise<string> {
 
 async function makeEnv(overrides: Partial<EdgeEnv> = {}): Promise<EdgeEnv> {
   return {
-    PROTECTED_HOST: "reporecommender.com,c.reporecommender.com",
+    PROTECTED_HOST: "reporecommender.com",
     CORS_ORIGINS: "https://gcp.reporecommender.com",
     TURNSTILE_SITE_KEY: "site-key",
     TURNSTILE_SECRET: "turnstile-secret",
@@ -50,7 +50,7 @@ async function makeEnv(overrides: Partial<EdgeEnv> = {}): Promise<EdgeEnv> {
 }
 
 function apiRequest(headers: Record<string, string> = {}, body?: string): Request {
-  return new Request("https://c.reporecommender.com/api/chat", { method: "POST", headers, body });
+  return new Request("https://reporecommender.com/api/chat", { method: "POST", headers, body });
 }
 
 describe("CORS", () => {
@@ -116,11 +116,11 @@ describe("open API CORS on the gcp. API Worker", () => {
   });
 });
 
-describe("protected hosts", () => {
-  it("covers production and the c. rollback, and nothing else", async () => {
+describe("protected host", () => {
+  it("covers production and nothing else", async () => {
     const env = await makeEnv();
-    for (const host of ["reporecommender.com", "c.reporecommender.com"]) assert.ok(onProtectedHost(new URL(`https://${host}/api/chat`), env), host);
-    for (const host of ["gcp.reporecommender.com", "g.reporecommender.com", "reporecommender-gcp.let-s-go-christo.workers.dev", "localhost"]) {
+    assert.ok(onProtectedHost(new URL("https://reporecommender.com/api/chat"), env));
+    for (const host of ["gcp.reporecommender.com", "www.reporecommender.com", "reporecommender-gcp.let-s-go-christo.workers.dev", "localhost"]) {
       assert.equal(onProtectedHost(new URL(`https://${host}/api/chat`), env), false, host);
     }
     assert.equal(onProtectedHost(new URL("https://reporecommender.com/"), { PROTECTED_HOST: undefined }), false);
@@ -173,13 +173,13 @@ describe("daily cap on the gcp. API", () => {
 describe("pass", () => {
   it("issues an ES256 JWT that verifies, with a unique subject per pass", async () => {
     const env = await makeEnv();
-    const a = await issuePass(env, "c.reporecommender.com");
-    const b = await issuePass(env, "c.reporecommender.com");
+    const a = await issuePass(env, "reporecommender.com");
+    const b = await issuePass(env, "reporecommender.com");
     const claims = await checkPass(a.pass, env);
     assert.ok(claims);
     assert.equal(claims.iss, "https://reporecommender.com");
     assert.equal(claims.aud, "reporecommender-api");
-    assert.equal(claims.solved_on, "c.reporecommender.com");
+    assert.equal(claims.solved_on, "reporecommender.com");
     assert.match(String(claims.sub), /^[0-9a-f-]{36}$/);
     assert.notEqual(claims.sub, (await checkPass(b.pass, env))?.sub);
     const header = JSON.parse(atob(a.pass.split(".")[0]!.replace(/-/g, "+").replace(/_/g, "/")));
@@ -189,7 +189,7 @@ describe("pass", () => {
 
   it("rejects expired, tampered, foreign-key and unsigned passes", async () => {
     const env = await makeEnv();
-    const { pass } = await issuePass(env, "c.reporecommender.com");
+    const { pass } = await issuePass(env, "reporecommender.com");
     assert.equal(await checkPass(pass, env, Date.now() + (PASS_TTL_SECONDS + 5) * 1000), null);
 
     const [h, p, s] = pass.split(".");
@@ -198,7 +198,7 @@ describe("pass", () => {
     assert.equal(await checkPass(`${h}.${longer}.${s}`, env), null);
 
     // Same kid, different key: a pass minted by someone else.
-    const other = await issuePass({ ...env, PASS_SIGNING_JWK: await newPassJwk() }, "c.reporecommender.com");
+    const other = await issuePass({ ...env, PASS_SIGNING_JWK: await newPassJwk() }, "reporecommender.com");
     assert.equal(await checkPass(other.pass, env), null);
 
     assert.equal(await checkPass(`${b64json({ alg: "none", kid: "rr-pass-test" })}.${p}.x`, env), null);
@@ -218,7 +218,7 @@ describe("pass", () => {
     const denied = await requirePass(apiRequest(), env);
     assert.equal(denied?.status, 401);
     assert.equal(((await denied!.json()) as { error: string }).error, "turnstile_required");
-    const { pass } = await issuePass(env, "c.reporecommender.com");
+    const { pass } = await issuePass(env, "reporecommender.com");
     assert.equal(await requirePass(apiRequest({ authorization: `Bearer ${pass}` }), env), null);
     assert.equal((await requirePass(apiRequest(), { ...env, PASS_SIGNING_JWK: undefined }))?.status, 503);
   });
@@ -236,31 +236,22 @@ describe("POST /api/verify", () => {
       return Response.json(result);
     };
   const verifyRequest = (body: unknown) =>
-    new Request("https://c.reporecommender.com/api/verify", {
+    new Request("https://reporecommender.com/api/verify", {
       method: "POST",
       headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" },
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
 
-  it("trades a good token solved on c. for a pass", async () => {
+  it("trades a good token solved on reporecommender.com for a pass", async () => {
     const env = await makeEnv();
     const seen: Seen = {};
     const res = await handleVerify(
       verifyRequest({ turnstileToken: "tok" }),
       env,
-      siteverify({ success: true, hostname: "c.reporecommender.com", action: TURNSTILE_ACTION }, seen),
+      siteverify({ success: true, hostname: "reporecommender.com", action: TURNSTILE_ACTION }, seen),
     );
     assert.equal(res.status, 200);
     assert.deepEqual(seen, { secret: "turnstile-secret", response: "tok", remoteip: "203.0.113.7" });
-    const { pass } = (await res.json()) as { pass: string };
-    assert.equal((await checkPass(pass, env))?.solved_on, "c.reporecommender.com");
-  });
-
-  it("trades a token solved on production too", async () => {
-    const env = await makeEnv();
-    const ok = siteverify({ success: true, hostname: "reporecommender.com", action: TURNSTILE_ACTION });
-    const res = await handleVerify(verifyRequest({ turnstileToken: "tok" }), env, ok);
-    assert.equal(res.status, 200);
     const { pass } = (await res.json()) as { pass: string };
     assert.equal((await checkPass(pass, env))?.solved_on, "reporecommender.com");
   });
@@ -270,9 +261,8 @@ describe("POST /api/verify", () => {
     const cases = [
       { success: false, "error-codes": ["invalid-input-response"] },
       { success: true, hostname: "evil.example", action: TURNSTILE_ACTION },
-      { success: true, hostname: "g.reporecommender.com", action: TURNSTILE_ACTION },
       { success: true, hostname: "gcp.reporecommender.com", action: TURNSTILE_ACTION },
-      { success: true, hostname: "c.reporecommender.com", action: "login" },
+      { success: true, hostname: "reporecommender.com", action: "login" },
     ];
     for (const result of cases) {
       const res = await handleVerify(verifyRequest({ turnstileToken: "tok" }), env, siteverify(result));
@@ -282,7 +272,7 @@ describe("POST /api/verify", () => {
 
   it("validates the body and survives a Turnstile outage", async () => {
     const env = await makeEnv();
-    const ok = siteverify({ success: true, hostname: "c.reporecommender.com", action: TURNSTILE_ACTION });
+    const ok = siteverify({ success: true, hostname: "reporecommender.com", action: TURNSTILE_ACTION });
     assert.equal((await handleVerify(verifyRequest({}), env, ok)).status, 400);
     assert.equal((await handleVerify(verifyRequest("not json"), env, ok)).status, 400);
     const down: typeof fetch = async () => {
@@ -319,7 +309,7 @@ describe("Cloudflare Access JWT", () => {
 
   const now = Math.floor(Date.now() / 1000);
   const good = { aud: ["aud-123"], iss: `https://${team}`, email: "someone@cloudflare.com", sub: "u1", iat: now, exp: now + 3600 };
-  const adminRequest = (headers: Record<string, string>) => new Request("https://c.reporecommender.com/admin", { headers });
+  const adminRequest = (headers: Record<string, string>) => new Request("https://reporecommender.com/admin", { headers });
 
   it("accepts a token signed by the team key, from the header or the cookie", async () => {
     const env = await makeEnv();

@@ -1,8 +1,7 @@
 #!/bin/bash
-# Boot script for rr-g, the public Google Cloud VM behind gcp.reporecommender.com
-# (g.reporecommender.com redirects there). Caddy gets Let's Encrypt certificates
-# and proxies to the Node origin on 127.0.0.1:8080. Runs on every boot and is
-# safe to re-run.
+# Boot script for rr-g, the public Google Cloud VM behind gcp.reporecommender.com.
+# Caddy gets a Let's Encrypt certificate and proxies to the Node origin on
+# 127.0.0.1:8080. Runs on every boot and is safe to re-run.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 MD=http://metadata.google.internal/computeMetadata/v1/instance/attributes
@@ -37,7 +36,7 @@ ExecStart=/usr/bin/node /opt/rr/origin-server.mjs
 Environment=PUBLIC_DIR=/srv/rr/public
 Environment=HOST=127.0.0.1
 Environment=PORT=8080
-Environment=SITE=g
+Environment=SITE=public
 DynamicUser=yes
 Restart=always
 

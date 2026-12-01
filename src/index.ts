@@ -24,10 +24,9 @@ export interface Env extends EngineEnv, EdgeEnv {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    // reporecommender.com, and c. while it is kept as a rollback, add Turnstile
-    // and Cloudflare Access on top of the same routes. The unprotected copy's API
-    // Worker (wrangler.gcp.jsonc) sets OPEN_DAILY_LIMIT. Anything else, like local
-    // dev, goes straight to route().
+    // reporecommender.com adds Turnstile and Cloudflare Access on top of the same
+    // routes. The unprotected copy's API Worker (wrangler.gcp.jsonc) sets
+    // OPEN_DAILY_LIMIT. Anything else, like local dev, goes straight to route().
     if (onProtectedHost(url, env)) return protectedHost(request, env, ctx, url);
     if (env.OPEN_DAILY_LIMIT) return openCopy(request, env, ctx, url);
     return route(request, env, ctx, url);
@@ -81,10 +80,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL
   return env.ASSETS.fetch(request);
 }
 
-// The protected hosts. The Worker only sees the paths routed to it in
+// The protected host. The Worker only sees the paths routed to it in
 // wrangler.jsonc (/api/*, /admin, /mcp, /sse, /c/*). Every other path is served
-// by the private Google Cloud VM through Cloudflare Tunnel. Only the hosts' own
-// pages call this API, so it sends no CORS headers.
+// by the private Google Cloud VM through Cloudflare Tunnel. Only its own pages
+// call this API, so it sends no CORS headers.
 async function protectedHost(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   if (url.pathname.startsWith("/api/")) return protectedApi(request, env, ctx, url);
 

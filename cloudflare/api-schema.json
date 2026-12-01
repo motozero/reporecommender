@@ -3,7 +3,7 @@
   "info": {
     "title": "RepoRecommender API on reporecommender.com",
     "version": "3.0.0",
-    "description": "Uploaded to API Shield Schema Validation for reporecommender.com. Requests that do not match are blocked. Every POST except /api/verify also needs the Turnstile pass, a JWT in the Authorization header that API Shield JWT validation checks. c.reporecommender.com keeps the v2 upload, which lists c. as its server, until c. is retired."
+    "description": "Uploaded to API Shield Schema Validation for reporecommender.com. Requests that do not match are blocked. Every POST except /api/verify also needs the Turnstile pass, a JWT in the Authorization header that API Shield JWT validation checks."
   },
   "servers": [
     {

@@ -1,12 +1,11 @@
-// Edge controls. The protected hosts are reporecommender.com (production) and
-// c.reporecommender.com (kept as a rollback until it is retired). The unprotected
+// Edge controls. The protected host is reporecommender.com. The unprotected
 // copy's API Worker (wrangler.gcp.jsonc) uses only the CORS and Quota parts.
 //
 // CORS     gcp.reporecommender.com is the unprotected copy of the pages, served
 //          straight from Google Cloud. Its browser calls its own API Worker with
 //          no Turnstile and no pass, so that Worker sends CORS headers to the
-//          gcp. origin and no other. The protected hosts send none, since only
-//          their own pages call them.
+//          gcp. origin and no other. The protected host sends none, since only
+//          its own pages call it.
 // Pass     A visitor solves Turnstile once. POST /api/verify checks the token
 //          with Siteverify and returns a 12 hour pass, a JWT signed with ES256.
 //          The browser sends it as "Authorization: Bearer <pass>" on every API
@@ -19,7 +18,7 @@
 //          D1, so abuse there cannot run up the Claude bill.
 
 export interface EdgeEnv {
-  PROTECTED_HOST?: string; // comma separated, the first one issues the pass: reporecommender.com,c.reporecommender.com
+  PROTECTED_HOST?: string; // comma separated, the first one issues the pass, e.g. reporecommender.com
   CORS_ORIGINS?: string; // pages allowed to call the open API, comma separated, e.g. https://gcp.reporecommender.com
   OPEN_DAILY_LIMIT?: string; // set only on the unprotected copy's API Worker
   TURNSTILE_SITE_KEY?: string;
@@ -311,10 +310,11 @@ export async function requirePass(request: Request, env: EdgeEnv): Promise<Respo
   });
 }
 
-// ---------- Masking for the demo host ----------
+// ---------- Masking on /admin ----------
 
-// Anyone the Access policy admits can open c.'s /admin, so contact details are
-// masked there. reporecommender.com/admin shows them in full.
+// Anyone the Access policy admits can open /admin, Cloudflare staff with a
+// one-time PIN included, so contact details are masked there. Local dev, behind
+// Basic auth, shows them in full.
 export function maskEmail(email: unknown): string {
   const s = String(email ?? "").trim();
   const at = s.lastIndexOf("@");

@@ -1,4 +1,4 @@
-// Makes the ES256 key pair that signs the Turnstile pass on c.reporecommender.com.
+// Makes the ES256 key pair that signs the Turnstile pass on reporecommender.com.
 //
 //   node scripts/new-pass-key.mjs
 //

@@ -1,4 +1,4 @@
-// Makes the key pair for WAF payload logging on c.reporecommender.com.
+// Makes the key pair for WAF payload logging on reporecommender.com.
 //
 // When a managed WAF rule matches, Cloudflare encrypts the matched part of the
 // request with the public key before logging it. Only the private key can read

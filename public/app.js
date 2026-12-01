@@ -7,13 +7,13 @@ const statusEl = document.getElementById("status");
 const sourceEl = document.getElementById("source");
 const resultsEl = document.getElementById("results");
 
-// Hosts. reporecommender.com (production) and c.reporecommender.com (kept as a
-// rollback) serve these pages through Cloudflare from a private Google Cloud VM,
-// and a visitor solves Turnstile once for a 12 hour pass that rides along on
-// every API call. gcp.reporecommender.com is the unprotected copy. It serves the
-// pages straight from Google Cloud and calls its own API Worker, with no
-// Turnstile and no pass. Anywhere else, like local dev, calls the same-origin API.
-const PROTECTED_HOSTS = ["reporecommender.com", "c.reporecommender.com"];
+// Hosts. reporecommender.com serves these pages through Cloudflare from a private
+// Google Cloud VM, and a visitor solves Turnstile once for a 12 hour pass that
+// rides along on every API call. gcp.reporecommender.com is the unprotected copy.
+// It serves the pages straight from Google Cloud and calls its own API Worker,
+// with no Turnstile and no pass. Anywhere else, like local dev, calls the
+// same-origin API.
+const PROTECTED_HOSTS = ["reporecommender.com"];
 const OPEN_API_BASES = { "gcp.reporecommender.com": "https://reporecommender-gcp.let-s-go-christo.workers.dev" };
 const PROTECTED = PROTECTED_HOSTS.includes(location.hostname);
 const OPEN_COPY = Object.prototype.hasOwnProperty.call(OPEN_API_BASES, location.hostname);
@@ -45,13 +45,23 @@ async function postJson(path, body, opts = {}) {
     clearPass();
     return postJson(path, body, { ...opts, retried: true });
   }
-  // On a protected host an edge block arrives as Cloudflare's HTML page. Show
-  // the status and Ray ID, which match the event in Security Events.
+  // Without a custom error rule, an edge block arrives as Cloudflare's HTML page.
+  // Show the status and Ray ID, which match the event in Security Events.
   if (DEMO && !res.ok && !(res.headers.get("content-type") || "").includes("application/json")) {
     if (PROTECTED) clearPass();
     const ray = (res.headers.get("cf-ray") || "").split("-")[0];
     const what = PROTECTED ? "Cloudflare blocked that request" : "The API could not answer";
     throw new Error(`${what} (HTTP ${res.status}${ray ? ", Ray ID " + ray : ""}).`);
+  }
+  // Custom error rules answer edge blocks on the API with JSON that says so
+  // ("edge": true) and carries the Ray ID. The pass may be the problem, so drop
+  // it before showing the message.
+  if (PROTECTED && !res.ok) {
+    const edge = await res.clone().json().catch(() => null);
+    if (edge && edge.edge) {
+      clearPass();
+      throw new Error(edge.error || `Cloudflare blocked that request (HTTP ${res.status}).`);
+    }
   }
   return res;
 }

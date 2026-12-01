@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# One-time Google Cloud setup for the g. and c. demo. Run from the repo root:
+# One-time Google Cloud setup for reporecommender.com and its unprotected copy,
+# gcp.reporecommender.com. Run from the repo root:
 #   bash gcp/setup.sh
 # Uses (or creates) the project, links billing, then builds:
 #   rr-net, rr-subnet   a VPC with one subnet in us-west1
-#   rr-g                public e2-micro VM on a static IP, ports 80 and 443 open (g.)
-#   rr-c-origin         private e2-micro VM, no public IP, no inbound ports (c.)
+#   rr-g                public e2-micro VM on a static IP, ports 80 and 443 open (gcp.)
+#   rr-c-origin         private e2-micro VM, no public IP, no inbound ports (reporecommender.com)
 #   rr-router, rr-nat   Cloud NAT, so the private VM can reach out for apt, git, Cloudflare
 #   firewall rules      80/443 to rr-g only, SSH only through Identity-Aware Proxy
 # Safe to re-run. Anything that already exists is skipped.
@@ -52,7 +53,7 @@ have gcloud compute routers nats describe rr-nat --router rr-router --region "$R
   gcloud compute routers nats create rr-nat --router rr-router --region "$REGION" \
     --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
 
-step "Static IP for g."
+step "Static IP for gcp."
 have gcloud compute addresses describe rr-g-ip --region "$REGION" ||
   gcloud compute addresses create rr-g-ip --region "$REGION"
 G_IP="$(gcloud compute addresses describe rr-g-ip --region "$REGION" --format='value(address)')"
@@ -63,12 +64,12 @@ COMMON=(--zone "$ZONE" --machine-type e2-micro --image-family debian-12 --image-
 step "VM rr-g (public, serves gcp.)"
 have gcloud compute instances describe rr-g --zone "$ZONE" ||
   gcloud compute instances create rr-g "${COMMON[@]}" --address "$G_IP" --tags rr-public \
-    --metadata-from-file startup-script=gcp/startup-g.sh,origin-server=gcp/origin-server.mjs,caddyfile=gcp/Caddyfile
+    --metadata-from-file startup-script=gcp/startup-public.sh,origin-server=gcp/origin-server.mjs,caddyfile=gcp/Caddyfile
 
-step "VM rr-c-origin (private, serves reporecommender.com and c. through the tunnel)"
+step "VM rr-c-origin (private, serves reporecommender.com through the tunnel)"
 have gcloud compute instances describe rr-c-origin --zone "$ZONE" ||
   gcloud compute instances create rr-c-origin "${COMMON[@]}" --no-address \
-    --metadata-from-file startup-script=gcp/startup-c.sh,origin-server=gcp/origin-server.mjs
+    --metadata-from-file startup-script=gcp/startup-private.sh,origin-server=gcp/origin-server.mjs
 
 step "Done"
 echo "gcp. static IP: $G_IP  (send this to Claude for the gcp. DNS record)"

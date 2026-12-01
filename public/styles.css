@@ -573,7 +573,7 @@ button#submit:disabled { opacity: 0.55; cursor: progress; }
   .arch-fanout .arch-link + .arch-link { display: none; }
 }
 
-/* Turnstile human check. Only shown on the Cloudflare demo hosts (c. and g.). */
+/* Turnstile human check. Only shown on reporecommender.com. */
 .ts-gate {
   position: fixed;
   left: 50%;

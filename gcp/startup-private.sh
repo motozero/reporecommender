@@ -1,6 +1,6 @@
 #!/bin/bash
 # Boot script for rr-c-origin, the private Google Cloud VM behind
-# c.reporecommender.com. It has no public IP and no open inbound ports. The Node
+# reporecommender.com. It has no public IP and no open inbound ports. The Node
 # origin listens only on 127.0.0.1:8080, and cloudflared carries Cloudflare's
 # traffic to it over an outbound tunnel. Run gcp/connect-tunnel.sh once to give
 # cloudflared its token. Runs on every boot and is safe to re-run.
@@ -41,7 +41,7 @@ ExecStart=/usr/bin/node /opt/rr/origin-server.mjs
 Environment=PUBLIC_DIR=/srv/rr/public
 Environment=HOST=127.0.0.1
 Environment=PORT=8080
-Environment=SITE=c
+Environment=SITE=private
 DynamicUser=yes
 Restart=always
 
