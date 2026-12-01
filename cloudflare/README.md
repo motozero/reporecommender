@@ -53,7 +53,8 @@ The signing key is the Worker secret `PASS_SIGNING_JWK`. Its public half is in `
 
 ### Access
 - App "RepoRecommender admin (c.)", ID `8ef335e7-5c32-45a0-81d6-ba45c36346b7`, path `c.reporecommender.com/admin`.
-- One-time PIN login, allow emails ending in `@cloudflare.com`, 24 hour session.
+- Two login methods, each required by its own policy. Google for `christo@letsgochristo.com` (OAuth client in the `reporecommender` Google Cloud project, External audience in Testing with one test user), and one-time PIN for emails ending in `@cloudflare.com`.
+- 24 hour session. Auto-redirect is off, so the login page offers both methods.
 - The Worker verifies the Access JWT (signature, audience, issuer, expiry) and shows who signed in. Contact details are masked on this host.
 
 ### WAF custom rules (ruleset `148418488a504a6fa254af0a4d33a3a7`, in order)
