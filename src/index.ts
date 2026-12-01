@@ -4,10 +4,21 @@ import { RecommenderMCP } from "./mcp";
 import { handleEvent, handleChat, renderTranscript } from "./chat";
 import { handleAdmin } from "./admin";
 import { visitor, notify, tgEsc, locationLine, networkLine, type Visitor } from "./telemetry";
+import {
+  allowedOrigin,
+  corsHeaders,
+  handleVerify,
+  onProtectedHost,
+  preflight,
+  requirePass,
+  verifyAccessJwt,
+  withHeaders,
+  type EdgeEnv,
+} from "./edge";
 
 export { RecommenderMCP };
 
-export interface Env extends EngineEnv {
+export interface Env extends EngineEnv, EdgeEnv {
   ASSETS: Fetcher;
   MCP_OBJECT: DurableObjectNamespace;
   DB: D1Database;
@@ -23,53 +34,107 @@ export interface Env extends EngineEnv {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-
-    // Surface 2: our own MCP server (Streamable HTTP at /mcp, SSE at /sse).
-    if (url.pathname === "/mcp") {
-      return RecommenderMCP.serve("/mcp").fetch(request, env, ctx);
-    }
-    if (url.pathname === "/sse" || url.pathname === "/sse/message") {
-      return RecommenderMCP.serveSSE("/sse").fetch(request, env, ctx);
-    }
-
-    if (url.pathname === "/api/health") {
-      return Response.json({ ok: true, service: "reporecommender", version: "0.5.0", claudeVia: claudeAccess(env)?.via ?? null });
-    }
-
-    if (url.pathname === "/api/recommend" && request.method === "POST") {
-      return handleRecommend(request, env, ctx);
-    }
-
-    if (url.pathname === "/api/contact" && request.method === "POST") {
-      return handleContact(request, env, ctx);
-    }
-
-    if (url.pathname === "/api/event" && request.method === "POST") {
-      return handleEvent(request, env, ctx);
-    }
-
-    if (url.pathname === "/api/chat" && request.method === "POST") {
-      return handleChat(request, env, ctx);
-    }
-
-    if (url.pathname.startsWith("/api/")) {
-      return Response.json({ error: "not found" }, { status: 404 });
-    }
-
-    // Read-only chat transcript at /c/<session_id>.
-    if (url.pathname.startsWith("/c/") && request.method === "GET") {
-      const id = url.pathname.slice(3);
-      if (id) return renderTranscript(id, env);
-    }
-
-    // Password-protected activity dashboard.
-    if (url.pathname === "/admin" && request.method === "GET") {
-      return handleAdmin(request, env);
-    }
-
-    return env.ASSETS.fetch(request);
+    // c.reporecommender.com adds Turnstile, CORS and Cloudflare Access on top of
+    // the same routes. reporecommender.com goes straight to route().
+    if (onProtectedHost(url, env)) return protectedHost(request, env, ctx, url);
+    return route(request, env, ctx, url);
   },
 } satisfies ExportedHandler<Env>;
+
+async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  // Surface 2: our own MCP server (Streamable HTTP at /mcp, SSE at /sse).
+  if (url.pathname === "/mcp") {
+    return RecommenderMCP.serve("/mcp").fetch(request, env, ctx);
+  }
+  if (url.pathname === "/sse" || url.pathname === "/sse/message") {
+    return RecommenderMCP.serveSSE("/sse").fetch(request, env, ctx);
+  }
+
+  if (url.pathname === "/api/health") {
+    return Response.json({ ok: true, service: "reporecommender", version: "0.5.0", claudeVia: claudeAccess(env)?.via ?? null });
+  }
+
+  if (url.pathname === "/api/recommend" && request.method === "POST") {
+    return handleRecommend(request, env, ctx);
+  }
+
+  if (url.pathname === "/api/contact" && request.method === "POST") {
+    return handleContact(request, env, ctx);
+  }
+
+  if (url.pathname === "/api/event" && request.method === "POST") {
+    return handleEvent(request, env, ctx);
+  }
+
+  if (url.pathname === "/api/chat" && request.method === "POST") {
+    return handleChat(request, env, ctx);
+  }
+
+  if (url.pathname.startsWith("/api/")) {
+    return Response.json({ error: "not found" }, { status: 404 });
+  }
+
+  // Read-only chat transcript at /c/<session_id>.
+  if (url.pathname.startsWith("/c/") && request.method === "GET") {
+    const id = url.pathname.slice(3);
+    if (id) return renderTranscript(id, env);
+  }
+
+  // Password-protected activity dashboard.
+  if (url.pathname === "/admin" && request.method === "GET") {
+    return handleAdmin(request, env);
+  }
+
+  return env.ASSETS.fetch(request);
+}
+
+// The Cloudflare demo host. The Worker only sees the paths routed to it in
+// wrangler.jsonc (/api/*, /admin, /mcp, /sse, /c/*). Every other c. path is
+// served by the private Google Cloud VM through Cloudflare Tunnel.
+async function protectedHost(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (url.pathname.startsWith("/api/")) {
+    if (request.method === "OPTIONS") return preflight(request, env);
+    const res = await protectedApi(request, env, ctx, url);
+    const origin = allowedOrigin(request, env);
+    return origin ? withHeaders(res, corsHeaders(origin)) : res;
+  }
+
+  // Cloudflare Access sits in front of /admin and signs every request it lets
+  // through. The Worker checks that signature instead of a password.
+  if (url.pathname === "/admin" && request.method === "GET") {
+    const identity = await verifyAccessJwt(request, env);
+    if (!identity) {
+      return new Response("Sign in through Cloudflare Access to see this page.", {
+        status: 403,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+    const v = visitor(request);
+    return handleAdmin(request, env, {
+      viewer: {
+        email: identity.email,
+        expires: identity.exp ?? null,
+        ip: v.ip,
+        place: [v.city, v.region, v.country].filter(Boolean).join(", "),
+        network: networkLine(v),
+        colo: v.colo,
+      },
+    });
+  }
+
+  return route(request, env, ctx, url);
+}
+
+// Every POST on c. needs a valid pass, except /api/verify, which issues one.
+// GET /api/health stays open for uptime checks.
+async function protectedApi(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (url.pathname === "/api/verify" && request.method === "POST") return handleVerify(request, env);
+  if (request.method === "POST") {
+    const denied = await requirePass(request, env);
+    if (denied) return denied;
+  }
+  return route(request, env, ctx, url);
+}
 
 async function handleRecommend(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   let body: { repoUrl?: string; goal?: string };

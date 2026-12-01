@@ -572,3 +572,25 @@ button#submit:disabled { opacity: 0.55; cursor: progress; }
   .arch-cols-3 { grid-template-columns: 1fr; }
   .arch-fanout .arch-link + .arch-link { display: none; }
 }
+
+/* Turnstile human check. Only shown on the Cloudflare demo hosts (c. and g.). */
+.ts-gate {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: min(360px, 92vw);
+  padding: 14px 16px 10px;
+  background: var(--panel);
+  border: 1px solid var(--green);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+.ts-gate p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--ink);
+}

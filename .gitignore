@@ -8,3 +8,5 @@ evals/.cache/
 worker-configuration.d.ts
 local.md
 .gstack/
+# WAF payload logging private key (scripts/new-payload-key.mjs). Belongs in a password manager.
+cloudflare/*.private.json

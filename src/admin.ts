@@ -1,24 +1,33 @@
 // Password-protected /admin dashboard: recent chats, repo clicks, searches, and
 // contact messages, so the owner can see activity without clicking each Telegram
 // link. HTTP Basic auth against the ADMIN_PASSWORD secret.
+//
+// On the Cloudflare demo host (c.) the page sits behind Cloudflare Access
+// instead. index.ts verifies the Access JWT and passes the signed-in viewer in,
+// and contact details are masked there.
+
+import { initials, maskEmail } from "./edge";
 
 export interface AdminEnv {
   DB: D1Database;
   ADMIN_PASSWORD?: string;
 }
 
-export async function handleAdmin(request: Request, env: AdminEnv): Promise<Response> {
-  if (!env.ADMIN_PASSWORD) {
-    return new Response("Admin is not configured. Set ADMIN_PASSWORD with `wrangler secret put`.", {
-      status: 503,
-      headers: { "content-type": "text/plain" },
-    });
-  }
-  if (!authorized(request, env.ADMIN_PASSWORD)) {
-    return new Response("Authentication required.", {
-      status: 401,
-      headers: { "WWW-Authenticate": 'Basic realm="reporecommender admin", charset="UTF-8"' },
-    });
+// Who is looking, when the page is reached through Cloudflare Access.
+export interface AdminViewer {
+  email: string;
+  expires: number | null; // Access session expiry, seconds since epoch
+  ip: string;
+  place: string;
+  network: string;
+  colo: string;
+}
+
+export async function handleAdmin(request: Request, env: AdminEnv, opts: { viewer?: AdminViewer } = {}): Promise<Response> {
+  const viewer = opts.viewer;
+  if (!viewer) {
+    const denied = passwordCheck(request, env);
+    if (denied) return denied;
   }
 
   const [chats, clicks, searches, contacts] = await Promise.all([
@@ -31,9 +40,25 @@ export async function handleAdmin(request: Request, env: AdminEnv): Promise<Resp
     query(env, "SELECT created_at, name, email, city, country, message FROM messages ORDER BY rowid DESC LIMIT 30"),
   ]);
 
-  return new Response(adminHtml({ chats, clicks, searches, contacts }), {
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
+  const headers: Record<string, string> = { "content-type": "text/html; charset=utf-8" };
+  if (viewer) headers["cache-control"] = "no-store";
+  return new Response(adminHtml({ chats, clicks, searches, contacts }, viewer), { headers });
+}
+
+function passwordCheck(request: Request, env: AdminEnv): Response | null {
+  if (!env.ADMIN_PASSWORD) {
+    return new Response("Admin is not configured. Set ADMIN_PASSWORD with `wrangler secret put`.", {
+      status: 503,
+      headers: { "content-type": "text/plain" },
+    });
+  }
+  if (!authorized(request, env.ADMIN_PASSWORD)) {
+    return new Response("Authentication required.", {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="reporecommender admin", charset="UTF-8"' },
+    });
+  }
+  return null;
 }
 
 function authorized(request: Request, password: string): boolean {
@@ -71,6 +96,8 @@ const when = (iso: unknown): string => String(iso ?? "").slice(0, 16).replace("T
 const vshort = (v: unknown): string => String(v ?? "").slice(0, 8);
 const place = (row: Record<string, unknown>): string => [row.city, row.country].filter(Boolean).map(esc).join(", ") || "?";
 
+const utc = (sec: number | null): string => (sec ? new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
+
 interface AdminData {
   chats: Record<string, unknown>[];
   clicks: Record<string, unknown>[];
@@ -78,7 +105,14 @@ interface AdminData {
   contacts: Record<string, unknown>[];
 }
 
-function adminHtml(d: AdminData): string {
+function viewerBanner(v: AdminViewer): string {
+  const where = [v.place, v.network].filter(Boolean).map(esc).join(" · ");
+  return `<div class="who"><p><b>Signed in with Cloudflare Access</b> as <b>${esc(v.email)}</b>${v.expires ? `. Session ends ${esc(utc(v.expires))}` : ""}.</p>
+<p>The Worker verified the Access JWT (signature, audience, issuer, expiry) before showing this page. Your request reached Cloudflare in <b>${esc(v.colo || "?")}</b> from ${esc(v.ip || "?")}${where ? `, ${where}` : ""}.</p>
+<p class="muted">Contact details are masked on this host.</p></div>`;
+}
+
+function adminHtml(d: AdminData, viewer?: AdminViewer): string {
   const chatRows = d.chats
     .map(
       (r) =>
@@ -95,10 +129,13 @@ function adminHtml(d: AdminData): string {
     .map((r) => `<tr><td>${esc(when(r.created_at))}</td><td>${esc(r.input)}</td><td>${esc(r.goal)}</td><td>${place(r)}</td><td>${esc(r.browser)}</td></tr>`)
     .join("");
   const contactRows = d.contacts
-    .map(
-      (r) =>
-        `<tr><td>${esc(when(r.created_at))}</td><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td>${place(r)}</td><td>${esc(String(r.message ?? "").slice(0, 140))}</td></tr>`,
-    )
+    .map((r) => {
+      const msg = String(r.message ?? "");
+      const name = viewer ? initials(r.name) : String(r.name ?? "");
+      const email = viewer ? maskEmail(r.email) : String(r.email ?? "");
+      const text = viewer ? `(${msg.length} characters, hidden here)` : msg.slice(0, 140);
+      return `<tr><td>${esc(when(r.created_at))}</td><td>${esc(name)}</td><td>${esc(email)}</td><td>${place(r)}</td><td>${esc(text)}</td></tr>`;
+    })
     .join("");
 
   const section = (title: string, headers: string[], rows: string, empty: string) =>
@@ -121,9 +158,12 @@ a{color:var(--green);text-decoration:none}a:hover{text-decoration:underline}
 .empty{color:var(--muted)}
 .counts{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:13px}
 .counts b{color:var(--ink)}
+.who{border:1px solid var(--green);border-radius:10px;padding:12px 14px;margin:0 0 22px;background:var(--panel)}
+.who p{margin:0 0 6px}.who p:last-child{margin:0}.who .muted{color:var(--muted);font-size:13px}
 </style></head><body><div class="wrap">
 <h1>Repo Recommender admin</h1>
 <p class="sub">Anonymous activity. No emails required.</p>
+${viewer ? viewerBanner(viewer) : ""}
 <div class="counts"><span><b>${d.chats.length}</b> chats</span><span><b>${d.clicks.length}</b> repo clicks</span><span><b>${d.searches.length}</b> searches</span><span><b>${d.contacts.length}</b> messages</span></div>
 ${section("Chats", ["When", "Repo", "Msgs", "Visitor", "Where", "Browser", ""], chatRows, "No chats yet.")}
 ${section("Repo clicks", ["When", "Repo", "Visitor", "Where", "Browser"], clickRows, "No clicks yet.")}

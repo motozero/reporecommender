@@ -16,10 +16,27 @@
   // Claude calls go through the reporecommender-com AI Gateway, which stores the
   // Anthropic key (BYOK). See src/claude.ts.
   "ai": { "binding": "AI" },
-  "vars": { "AI_GATEWAY_ID": "reporecommender-com" },
+  "vars": {
+    "AI_GATEWAY_ID": "reporecommender-com",
+    // Cloudflare demo host c.reporecommender.com (see cloudflare/README.md).
+    // These are public identifiers. TURNSTILE_SECRET and PASS_SIGNING_JWK are
+    // secrets, set with `wrangler secret put`.
+    "PROTECTED_HOST": "c.reporecommender.com",
+    "CORS_ORIGINS": "https://g.reporecommender.com",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGaRwPqa1GiZYt1v",
+    "ACCESS_TEAM_DOMAIN": "letsgochristo.cloudflareaccess.com",
+    "ACCESS_AUD": "c496eb4496c21d9d4ff53bfbb4446695bc651ae07fb351812a01893b40d39231"
+  },
   "workers_dev": true,
   "routes": [
-    { "pattern": "reporecommender.com", "custom_domain": true }
+    { "pattern": "reporecommender.com", "custom_domain": true },
+    // c.reporecommender.com: the Worker answers these paths. Every other c. path
+    // goes through Cloudflare Tunnel to the private Google Cloud VM.
+    { "pattern": "c.reporecommender.com/api/*", "zone_name": "reporecommender.com" },
+    { "pattern": "c.reporecommender.com/admin*", "zone_name": "reporecommender.com" },
+    { "pattern": "c.reporecommender.com/mcp*", "zone_name": "reporecommender.com" },
+    { "pattern": "c.reporecommender.com/sse*", "zone_name": "reporecommender.com" },
+    { "pattern": "c.reporecommender.com/c/*", "zone_name": "reporecommender.com" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "MCP_OBJECT", "class_name": "RecommenderMCP" }]

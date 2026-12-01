@@ -1,0 +1,13 @@
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "x": "_bQD_HmFdWC2oonhEaze8XyxfxcrZXBt4EU-dSSR384",
+      "y": "m6uVfz5UqldwZkRu4Fsu_9h7ka0872pIWE-1s-9rYow",
+      "crv": "P-256",
+      "kid": "rr-pass-2026-11-30-e8ie",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  ]
+}

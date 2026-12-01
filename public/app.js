@@ -7,6 +7,160 @@ const statusEl = document.getElementById("status");
 const sourceEl = document.getElementById("source");
 const resultsEl = document.getElementById("results");
 
+// Cloudflare demo hosts. c.reporecommender.com serves these pages through
+// Cloudflare from a private Google Cloud VM. g.reporecommender.com serves them
+// straight from Google Cloud and calls the API on c. On both, a visitor solves
+// Turnstile once and gets a 12 hour pass that rides along on every API call.
+// reporecommender.com is not a demo host, so nothing below changes it.
+const DEMO_HOSTS = { "c.reporecommender.com": "", "g.reporecommender.com": "https://c.reporecommender.com" };
+const DEMO = Object.prototype.hasOwnProperty.call(DEMO_HOSTS, location.hostname);
+const API_BASE = DEMO ? DEMO_HOSTS[location.hostname] : "";
+const TURNSTILE_SITE_KEY = "0x4AAAAAAGaRwPqa1GiZYt1v";
+const PASS_KEY = "rr_pass";
+
+// POST JSON to the API. On demo hosts it adds the pass, getting one first if
+// needed, and runs Turnstile again once if the server says the pass is no good.
+// passive: never prompt for Turnstile, just skip the call (used for click events).
+async function postJson(path, body, opts = {}) {
+  const headers = { "content-type": "application/json" };
+  if (DEMO) {
+    const pass = opts.passive ? storedPass() : await humanPass();
+    if (!pass) return null;
+    headers.authorization = "Bearer " + pass;
+  }
+  let res;
+  try {
+    res = await fetch(API_BASE + path, { method: "POST", headers, body: JSON.stringify(body), keepalive: Boolean(opts.keepalive) });
+  } catch (err) {
+    // A block at the edge (rate limit, WAF, API Shield) comes back without CORS
+    // headers, so the browser only reports a failed fetch.
+    if (DEMO) {
+      clearPass();
+      throw new Error("Cloudflare blocked that request or it could not reach c.reporecommender.com. Wait a minute and try again.");
+    }
+    throw err;
+  }
+  if (DEMO && res.status === 401 && !opts.retried && !opts.passive) {
+    clearPass();
+    return postJson(path, body, { ...opts, retried: true });
+  }
+  // On c. an edge block is same-origin, so it arrives as Cloudflare's HTML page.
+  // Show the status and Ray ID, which match the event in Security Events.
+  if (DEMO && !res.ok && !(res.headers.get("content-type") || "").includes("application/json")) {
+    clearPass();
+    const ray = (res.headers.get("cf-ray") || "").split("-")[0];
+    throw new Error(`Cloudflare blocked that request (HTTP ${res.status}${ray ? ", Ray ID " + ray : ""}).`);
+  }
+  return res;
+}
+
+function storedPass() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PASS_KEY) || "null");
+    if (p && p.pass && p.expiresAt - 60000 > Date.now()) return p.pass;
+  } catch (_) {
+    /* fall through */
+  }
+  return "";
+}
+
+function clearPass() {
+  try {
+    localStorage.removeItem(PASS_KEY);
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+let passInFlight = null;
+function humanPass() {
+  const existing = storedPass();
+  if (existing) return Promise.resolve(existing);
+  if (!passInFlight) {
+    passInFlight = solveTurnstile()
+      .then(exchangeToken)
+      .finally(() => {
+        passInFlight = null;
+      });
+  }
+  return passInFlight;
+}
+
+// Trade the one-time Turnstile token for the 12 hour pass.
+async function exchangeToken(token) {
+  const res = await fetch(API_BASE + "/api/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ turnstileToken: token }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.pass) {
+    throw new Error(data.error === "turnstile_failed" ? "The human check did not pass. Please try again." : data.error || `Human check failed (${res.status}).`);
+  }
+  try {
+    localStorage.setItem(PASS_KEY, JSON.stringify({ pass: data.pass, expiresAt: data.expiresAt }));
+  } catch (_) {
+    /* private mode: the pass lasts for this page only */
+  }
+  return data.pass;
+}
+
+let turnstileLoaded = null;
+function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  if (!turnstileLoaded) {
+    turnstileLoaded = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      s.async = true;
+      s.onload = () => resolve(window.turnstile);
+      s.onerror = () => {
+        turnstileLoaded = null;
+        reject(new Error("Could not load the human check. Check your connection and try again."));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return turnstileLoaded;
+}
+
+// Shows the Turnstile widget in a small card until it produces a token.
+function solveTurnstile() {
+  return loadTurnstile().then(
+    (ts) =>
+      new Promise((resolve, reject) => {
+        const gate = document.createElement("div");
+        gate.className = "ts-gate";
+        gate.setAttribute("role", "dialog");
+        gate.setAttribute("aria-label", "Human check");
+        const note = document.createElement("p");
+        note.textContent = "Quick check that you're human. You won't see this again for 12 hours.";
+        const slot = document.createElement("div");
+        gate.append(note, slot);
+        document.body.appendChild(gate);
+        let widgetId = null;
+        const finish = (fn, value, delay) => {
+          setTimeout(() => {
+            try {
+              if (widgetId !== null) ts.remove(widgetId);
+            } catch (_) {
+              /* already gone */
+            }
+            gate.remove();
+          }, delay);
+          fn(value);
+        };
+        widgetId = ts.render(slot, {
+          sitekey: TURNSTILE_SITE_KEY,
+          action: "rr_pass",
+          callback: (token) => finish(resolve, token, 700),
+          "error-callback": () => finish(reject, new Error("The human check could not finish. Please try again."), 0),
+          "timeout-callback": () => finish(reject, new Error("The human check timed out. Please try again."), 0),
+        });
+      }),
+  );
+}
+
 // The last search context, so click and chat events can carry it.
 let lastInput = "";
 let lastGoal = "";
@@ -49,16 +203,16 @@ async function run(repoUrl, goal) {
   lastInput = repoUrl;
   lastGoal = goal;
   setBusy(true);
-  showStatus("Reading your site, then searching GitHub for projects that add this. This takes about 20 seconds.");
   sourceEl.hidden = true;
   resultsEl.innerHTML = "";
 
   try {
-    const res = await fetch("/api/recommend", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ repoUrl, goal }),
-    });
+    if (DEMO && !storedPass()) {
+      showStatus("One quick check that you're human, then the search starts.");
+      await humanPass();
+    }
+    showStatus("Reading your site, then searching GitHub for projects that add this. This takes about 20 seconds.");
+    const res = await postJson("/api/recommend", { repoUrl, goal });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `Request failed (${res.status}).`);
     render(data);
@@ -173,11 +327,7 @@ if (contactForm) {
     setContactStatus("Sending your message.");
 
     try {
-      const res = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const res = await postJson("/api/contact", payload);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Could not send (${res.status}).`);
       contactForm.reset();
@@ -215,16 +365,10 @@ if (resultsEl) {
 
 function trackClick(repo) {
   if (!repo) return;
-  try {
-    fetch("/api/event", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      keepalive: true, // still sends as the new tab opens
-      body: JSON.stringify({ visitorId: visitorId(), type: "repo_click", repo, input: lastInput, goal: lastGoal }),
-    });
-  } catch (_) {
-    /* best effort */
-  }
+  // keepalive: still sends as the new tab opens. Best effort, never prompts.
+  postJson("/api/event", { visitorId: visitorId(), type: "repo_click", repo, input: lastInput, goal: lastGoal }, { keepalive: true, passive: true }).catch(
+    () => {},
+  );
 }
 
 const chatModal = document.getElementById("chat-modal");
@@ -267,17 +411,13 @@ if (chatModal) {
     chatText.value = "";
     const thinking = appendChat("bot", "thinking...");
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ visitorId: visitorId(), sessionId: chatSession, repo: chatRepo, input: lastInput, goal: lastGoal, message: text }),
-      });
+      const res = await postJson("/api/chat", { visitorId: visitorId(), sessionId: chatSession, repo: chatRepo, input: lastInput, goal: lastGoal, message: text });
       const data = await res.json();
       // replyHtml is rendered on the server from the model's Markdown, escaped first.
       if (res.ok && data.replyHtml) thinking.innerHTML = data.replyHtml;
       else thinking.textContent = res.ok ? data.reply || "(no reply)" : data.error || "Something went wrong.";
-    } catch (_) {
-      thinking.textContent = "Could not reach the chat service.";
+    } catch (err) {
+      thinking.textContent = DEMO && err && err.message ? err.message : "Could not reach the chat service.";
     }
     chatLog.scrollTop = chatLog.scrollHeight;
   });
