@@ -1,6 +1,8 @@
 {
-  // Repo Recommender: one Worker serves the static frontend (Static Assets)
-  // and the /api/* routes. D1 binding is added in the database lesson.
+  // Repo Recommender. One Worker runs the API, the MCP server, /admin and chat
+  // transcripts. In production the pages come from a private Google Cloud VM
+  // through Cloudflare Tunnel (see cloudflare/README.md). Static Assets serve the
+  // same pages in local dev.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "reporecommender",
   "main": "src/index.ts",
@@ -18,20 +20,27 @@
   "ai": { "binding": "AI" },
   "vars": {
     "AI_GATEWAY_ID": "reporecommender-com",
-    // Cloudflare demo host c.reporecommender.com (see cloudflare/README.md).
-    // These are public identifiers. TURNSTILE_SECRET and PASS_SIGNING_JWK are
-    // secrets, set with `wrangler secret put`.
-    "PROTECTED_HOST": "c.reporecommender.com",
-    "CORS_ORIGINS": "https://g.reporecommender.com",
+    // Protected hosts. reporecommender.com is production, and c.reporecommender.com
+    // stays as a rollback until it is retired. These are public identifiers.
+    // TURNSTILE_SECRET and PASS_SIGNING_JWK are secrets, set with
+    // `wrangler secret put`.
+    "PROTECTED_HOST": "reporecommender.com,c.reporecommender.com",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGaRwPqa1GiZYt1v",
     "ACCESS_TEAM_DOMAIN": "letsgochristo.cloudflareaccess.com",
     "ACCESS_AUD": "c496eb4496c21d9d4ff53bfbb4446695bc651ae07fb351812a01893b40d39231"
   },
-  "workers_dev": true,
+  // No workers.dev or preview URLs. Either one would reach this Worker without
+  // the zone's WAF, bot, rate limiting and API Shield rules.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The Worker answers these paths on each protected host. Every other path goes
+  // through Cloudflare Tunnel to the private Google Cloud VM.
   "routes": [
-    { "pattern": "reporecommender.com", "custom_domain": true },
-    // c.reporecommender.com: the Worker answers these paths. Every other c. path
-    // goes through Cloudflare Tunnel to the private Google Cloud VM.
+    { "pattern": "reporecommender.com/api/*", "zone_name": "reporecommender.com" },
+    { "pattern": "reporecommender.com/admin*", "zone_name": "reporecommender.com" },
+    { "pattern": "reporecommender.com/mcp*", "zone_name": "reporecommender.com" },
+    { "pattern": "reporecommender.com/sse*", "zone_name": "reporecommender.com" },
+    { "pattern": "reporecommender.com/c/*", "zone_name": "reporecommender.com" },
     { "pattern": "c.reporecommender.com/api/*", "zone_name": "reporecommender.com" },
     { "pattern": "c.reporecommender.com/admin*", "zone_name": "reporecommender.com" },
     { "pattern": "c.reporecommender.com/mcp*", "zone_name": "reporecommender.com" },

@@ -78,3 +78,10 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   content TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id);
+
+-- Daily cap for the unprotected copy's API (wrangler.gcp.jsonc). One row per UTC
+-- day. Production never writes here.
+CREATE TABLE IF NOT EXISTS open_quota (
+  day TEXT PRIMARY KEY,
+  calls INTEGER NOT NULL
+);

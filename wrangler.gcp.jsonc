@@ -1,0 +1,30 @@
+{
+  // The unprotected copy's API. gcp.reporecommender.com calls it from the browser
+  // with no Turnstile and no pass. Same code as the main Worker, deployed as its
+  // own Worker on workers.dev, so none of the zone's WAF, bot, rate limiting or
+  // API Shield rules apply. It has its own D1 and no secrets (no Telegram or
+  // email alerts), answers /api/* only, and caps searches and chats per day so
+  // abuse here cannot run up the Claude bill.
+  //
+  //   npx wrangler deploy -c wrangler.gcp.jsonc
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "reporecommender-gcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "ai": { "binding": "AI" },
+  "vars": {
+    "AI_GATEWAY_ID": "reporecommender-com",
+    "CORS_ORIGINS": "https://gcp.reporecommender.com",
+    "OPEN_DAILY_LIMIT": "100"
+  },
+  "workers_dev": true,
+  "preview_urls": false,
+  // Its own database, made from schema.sql. Production data never lands here.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "reporecommender-gcp", "database_id": "d61a93ef-0c5d-48cd-ac70-d0d93228dac1" }
+  ]
+}

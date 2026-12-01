@@ -1,13 +1,13 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "RepoRecommender API on c.reporecommender.com",
-    "version": "2.0.0",
-    "description": "Uploaded to API Shield Schema Validation for c.reporecommender.com. Requests that do not match are logged, then blocked once tuned. Every POST except /api/verify also needs the Turnstile pass, a JWT in the Authorization header that API Shield JWT validation checks."
+    "title": "RepoRecommender API on reporecommender.com",
+    "version": "3.0.0",
+    "description": "Uploaded to API Shield Schema Validation for reporecommender.com. Requests that do not match are blocked. Every POST except /api/verify also needs the Turnstile pass, a JWT in the Authorization header that API Shield JWT validation checks. c.reporecommender.com keeps the v2 upload, which lists c. as its server, until c. is retired."
   },
   "servers": [
     {
-      "url": "https://c.reporecommender.com"
+      "url": "https://reporecommender.com"
     }
   ],
   "paths": {

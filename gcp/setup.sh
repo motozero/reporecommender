@@ -60,16 +60,16 @@ G_IP="$(gcloud compute addresses describe rr-g-ip --region "$REGION" --format='v
 COMMON=(--zone "$ZONE" --machine-type e2-micro --image-family debian-12 --image-project debian-cloud
   --boot-disk-type pd-standard --boot-disk-size 10GB --subnet rr-subnet)
 
-step "VM rr-g (public, serves g.)"
+step "VM rr-g (public, serves gcp.)"
 have gcloud compute instances describe rr-g --zone "$ZONE" ||
   gcloud compute instances create rr-g "${COMMON[@]}" --address "$G_IP" --tags rr-public \
-    --metadata-from-file startup-script=gcp/startup-g.sh,origin-server=gcp/origin-server.mjs
+    --metadata-from-file startup-script=gcp/startup-g.sh,origin-server=gcp/origin-server.mjs,caddyfile=gcp/Caddyfile
 
-step "VM rr-c-origin (private, serves c. through the tunnel)"
+step "VM rr-c-origin (private, serves reporecommender.com and c. through the tunnel)"
 have gcloud compute instances describe rr-c-origin --zone "$ZONE" ||
   gcloud compute instances create rr-c-origin "${COMMON[@]}" --no-address \
     --metadata-from-file startup-script=gcp/startup-c.sh,origin-server=gcp/origin-server.mjs
 
 step "Done"
-echo "g. static IP: $G_IP  (send this to Claude for the g. DNS record)"
+echo "gcp. static IP: $G_IP  (send this to Claude for the gcp. DNS record)"
 echo "Both VMs finish installing in 3 to 5 minutes. Then run: bash gcp/connect-tunnel.sh"

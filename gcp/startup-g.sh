@@ -1,7 +1,8 @@
 #!/bin/bash
-# Boot script for rr-g, the public Google Cloud VM behind g.reporecommender.com.
-# Caddy gets a Let's Encrypt certificate for g. and proxies to the Node origin
-# on 127.0.0.1:8080. Runs on every boot and is safe to re-run.
+# Boot script for rr-g, the public Google Cloud VM behind gcp.reporecommender.com
+# (g.reporecommender.com redirects there). Caddy gets Let's Encrypt certificates
+# and proxies to the Node origin on 127.0.0.1:8080. Runs on every boot and is
+# safe to re-run.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 MD=http://metadata.google.internal/computeMetadata/v1/instance/attributes
@@ -47,9 +48,7 @@ systemctl daemon-reload
 systemctl enable rr-origin
 systemctl restart rr-origin
 
-cat > /etc/caddy/Caddyfile <<'CADDY'
-g.reporecommender.com {
-	reverse_proxy 127.0.0.1:8080
-}
-CADDY
+# The Caddyfile lives in the repo (gcp/Caddyfile) and arrives as metadata, so
+# update-site.sh can change it without a reboot.
+curl -fsS -H "Metadata-Flavor: Google" "$MD/caddyfile" -o /etc/caddy/Caddyfile
 systemctl restart caddy

@@ -4,17 +4,7 @@ import { RecommenderMCP } from "./mcp";
 import { handleEvent, handleChat, renderTranscript } from "./chat";
 import { handleAdmin } from "./admin";
 import { visitor, notify, tgEsc, locationLine, networkLine, type Visitor } from "./telemetry";
-import {
-  allowedOrigin,
-  corsHeaders,
-  handleVerify,
-  onProtectedHost,
-  preflight,
-  requirePass,
-  verifyAccessJwt,
-  withHeaders,
-  type EdgeEnv,
-} from "./edge";
+import { handleVerify, onProtectedHost, openApiCors, openQuota, requirePass, verifyAccessJwt, type EdgeEnv } from "./edge";
 
 export { RecommenderMCP };
 
@@ -34,9 +24,12 @@ export interface Env extends EngineEnv, EdgeEnv {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    // c.reporecommender.com adds Turnstile, CORS and Cloudflare Access on top of
-    // the same routes. reporecommender.com goes straight to route().
+    // reporecommender.com, and c. while it is kept as a rollback, add Turnstile
+    // and Cloudflare Access on top of the same routes. The unprotected copy's API
+    // Worker (wrangler.gcp.jsonc) sets OPEN_DAILY_LIMIT. Anything else, like local
+    // dev, goes straight to route().
     if (onProtectedHost(url, env)) return protectedHost(request, env, ctx, url);
+    if (env.OPEN_DAILY_LIMIT) return openCopy(request, env, ctx, url);
     return route(request, env, ctx, url);
   },
 } satisfies ExportedHandler<Env>;
@@ -88,16 +81,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL
   return env.ASSETS.fetch(request);
 }
 
-// The Cloudflare demo host. The Worker only sees the paths routed to it in
-// wrangler.jsonc (/api/*, /admin, /mcp, /sse, /c/*). Every other c. path is
-// served by the private Google Cloud VM through Cloudflare Tunnel.
+// The protected hosts. The Worker only sees the paths routed to it in
+// wrangler.jsonc (/api/*, /admin, /mcp, /sse, /c/*). Every other path is served
+// by the private Google Cloud VM through Cloudflare Tunnel. Only the hosts' own
+// pages call this API, so it sends no CORS headers.
 async function protectedHost(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
-  if (url.pathname.startsWith("/api/")) {
-    if (request.method === "OPTIONS") return preflight(request, env);
-    const res = await protectedApi(request, env, ctx, url);
-    const origin = allowedOrigin(request, env);
-    return origin ? withHeaders(res, corsHeaders(origin)) : res;
-  }
+  if (url.pathname.startsWith("/api/")) return protectedApi(request, env, ctx, url);
 
   // Cloudflare Access sits in front of /admin and signs every request it lets
   // through. The Worker checks that signature instead of a password.
@@ -125,7 +114,22 @@ async function protectedHost(request: Request, env: Env, ctx: ExecutionContext, 
   return route(request, env, ctx, url);
 }
 
-// Every POST on c. needs a valid pass, except /api/verify, which issues one.
+// The unprotected copy's API, deployed from wrangler.gcp.jsonc as its own Worker
+// on workers.dev, with its own D1 and no secrets. gcp.reporecommender.com calls it
+// with no Turnstile and no pass. It answers /api/* only, sends CORS headers to the
+// gcp. origin, and caps searches and chats per day.
+async function openCopy(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (!url.pathname.startsWith("/api/")) return new Response("Not found\n", { status: 404 });
+  return openApiCors(request, url, env, async () => {
+    if (request.method === "POST" && (url.pathname === "/api/recommend" || url.pathname === "/api/chat")) {
+      const capped = await openQuota(env, env.DB);
+      if (capped) return capped;
+    }
+    return route(request, env, ctx, url);
+  });
+}
+
+// Every POST on a protected host needs a valid pass, except /api/verify, which issues one.
 // GET /api/health stays open for uptime checks.
 async function protectedApi(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   if (url.pathname === "/api/verify" && request.method === "POST") return handleVerify(request, env);

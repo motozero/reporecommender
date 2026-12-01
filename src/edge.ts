@@ -1,8 +1,12 @@
-// Controls that run only on the Cloudflare demo host, c.reporecommender.com.
-// Requests to reporecommender.com never reach this code.
+// Edge controls. The protected hosts are reporecommender.com (production) and
+// c.reporecommender.com (kept as a rollback until it is retired). The unprotected
+// copy's API Worker (wrangler.gcp.jsonc) uses only the CORS and Quota parts.
 //
-// CORS     The Google-hosted copy of the pages (g.) calls c.'s API from the
-//          browser, so c. allows that one origin and no other.
+// CORS     gcp.reporecommender.com is the unprotected copy of the pages, served
+//          straight from Google Cloud. Its browser calls its own API Worker with
+//          no Turnstile and no pass, so that Worker sends CORS headers to the
+//          gcp. origin and no other. The protected hosts send none, since only
+//          their own pages call them.
 // Pass     A visitor solves Turnstile once. POST /api/verify checks the token
 //          with Siteverify and returns a 12 hour pass, a JWT signed with ES256.
 //          The browser sends it as "Authorization: Bearer <pass>" on every API
@@ -11,10 +15,13 @@
 // Access   /admin sits behind Cloudflare Access. The Worker verifies the Access
 //          JWT itself (signature, audience, issuer, expiry) instead of trusting
 //          that a header is present.
+// Quota    The unprotected copy's API caps searches and chats per day in its own
+//          D1, so abuse there cannot run up the Claude bill.
 
 export interface EdgeEnv {
-  PROTECTED_HOST?: string; // c.reporecommender.com
-  CORS_ORIGINS?: string; // comma separated, e.g. https://g.reporecommender.com
+  PROTECTED_HOST?: string; // comma separated, the first one issues the pass: reporecommender.com,c.reporecommender.com
+  CORS_ORIGINS?: string; // pages allowed to call the open API, comma separated, e.g. https://gcp.reporecommender.com
+  OPEN_DAILY_LIMIT?: string; // set only on the unprotected copy's API Worker
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET?: string; // secret
   PASS_SIGNING_JWK?: string; // secret: private P-256 key as JWK JSON (scripts/new-pass-key.mjs)
@@ -26,14 +33,21 @@ export const PASS_TTL_SECONDS = 12 * 60 * 60;
 export const PASS_AUDIENCE = "reporecommender-api";
 export const TURNSTILE_ACTION = "rr_pass";
 
+export function protectedHosts(env: EdgeEnv): string[] {
+  return (env.PROTECTED_HOST ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+}
+
 export function onProtectedHost(url: URL, env: EdgeEnv): boolean {
-  return !!env.PROTECTED_HOST && url.hostname === env.PROTECTED_HOST;
+  return protectedHosts(env).includes(url.hostname);
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
 
-// ---------- CORS for the g. front end ----------
+// ---------- CORS for gcp., which calls the open API ----------
 
 export function allowedOrigin(request: Request, env: EdgeEnv): string | null {
   const origin = request.headers.get("origin");
@@ -64,6 +78,44 @@ export function withHeaders(res: Response, extra: Record<string, string>): Respo
   const out = new Response(res.body, res);
   for (const [k, v] of Object.entries(extra)) out.headers.set(k, v);
   return out;
+}
+
+// Used by the unprotected copy's API Worker. A call from an allowed origin gets
+// CORS headers, and its preflight an answer. Anything else goes to next()
+// untouched.
+export async function openApiCors(request: Request, url: URL, env: EdgeEnv, next: () => Promise<Response>): Promise<Response> {
+  const origin = url.pathname.startsWith("/api/") ? allowedOrigin(request, env) : null;
+  if (!origin) return next();
+  if (request.method === "OPTIONS") return preflight(request, env);
+  return withHeaders(await next(), corsHeaders(origin));
+}
+
+// ---------- Daily cap for the unprotected copy's API ----------
+
+// The bits of D1 this needs, so the tests can pass a stand-in.
+export interface QuotaDb {
+  prepare(sql: string): { bind(...values: unknown[]): { first(): Promise<unknown> } };
+}
+
+// Counts one search or chat against today's cap (UTC). Returns null when there
+// is no cap (production) or the call fits, and a 429 once OPEN_DAILY_LIMIT is
+// used up. Fails closed if the counter cannot be read.
+export async function openQuota(env: EdgeEnv, db: QuotaDb | undefined, now = new Date()): Promise<Response | null> {
+  if (!env.OPEN_DAILY_LIMIT) return null;
+  const limit = Number(env.OPEN_DAILY_LIMIT);
+  if (!Number.isInteger(limit) || limit < 1 || !db) return json({ error: "This demo API is not set up." }, 503);
+  let calls: number;
+  try {
+    const row = (await db
+      .prepare("INSERT INTO open_quota (day, calls) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET calls = calls + 1 RETURNING calls")
+      .bind(now.toISOString().slice(0, 10))
+      .first()) as { calls?: unknown } | null;
+    calls = Number(row?.calls);
+  } catch {
+    return json({ error: "This demo API cannot check its daily limit right now." }, 503);
+  }
+  if (calls <= limit) return null;
+  return json({ error: `This open demo has used its ${limit} searches and chats for today. Try again tomorrow, or use reporecommender.com.` }, 429);
 }
 
 // ---------- JWT helpers ----------
@@ -167,7 +219,7 @@ async function passKeys(raw: string): Promise<PassKeys> {
   return keys;
 }
 
-const passIssuer = (env: EdgeEnv): string => `https://${env.PROTECTED_HOST ?? "c.reporecommender.com"}`;
+const passIssuer = (env: EdgeEnv): string => `https://${protectedHosts(env)[0] ?? "reporecommender.com"}`;
 
 export interface IssuedPass {
   pass: string;
@@ -218,20 +270,9 @@ export async function verifyTurnstile(token: string, ip: string, secret: string,
   return (await res.json()) as SiteverifyResult;
 }
 
-// Hostnames a Turnstile token may be solved on: c. itself and each allowed origin (g.).
-function demoHostnames(env: EdgeEnv): string[] {
-  const fromOrigins = (env.CORS_ORIGINS ?? "").split(",").map((o) => {
-    try {
-      return new URL(o.trim()).hostname;
-    } catch {
-      return "";
-    }
-  });
-  return [env.PROTECTED_HOST ?? "", ...fromOrigins].filter(Boolean);
-}
-
 // POST /api/verify {turnstileToken}. Checks the token with Siteverify, makes sure
-// it was solved on one of our demo hosts for our action, and returns a pass.
+// it was solved on a protected host (Turnstile runs nowhere else, gcp. included)
+// for our action, and returns a pass.
 export async function handleVerify(request: Request, env: EdgeEnv, fetcher: typeof fetch = fetch): Promise<Response> {
   if (!env.TURNSTILE_SECRET || !env.PASS_SIGNING_JWK) {
     return json({ error: "Turnstile is not configured on the server." }, 503);
@@ -251,7 +292,7 @@ export async function handleVerify(request: Request, env: EdgeEnv, fetcher: type
   } catch {
     return json({ error: "Could not reach Turnstile. Please try again." }, 502);
   }
-  const hostOk = !!result.hostname && demoHostnames(env).includes(result.hostname);
+  const hostOk = !!result.hostname && protectedHosts(env).includes(result.hostname);
   if (!result.success || !hostOk || result.action !== TURNSTILE_ACTION) {
     return json({ error: "turnstile_failed", codes: result["error-codes"] ?? [] }, 403);
   }

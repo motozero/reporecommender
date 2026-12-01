@@ -1,5 +1,6 @@
-// Unit tests for the c.reporecommender.com edge controls: CORS for g., the
-// Turnstile pass (an ES256 JWT), and Cloudflare Access JWT verification. They run
+// Unit tests for the edge controls: which hosts are protected, the Turnstile
+// pass (an ES256 JWT), Cloudflare Access JWT verification, and the gcp. API's
+// CORS and daily cap. They run
 // offline with keys generated here and a stubbed fetch.
 //
 // Run: npm test
@@ -15,6 +16,9 @@ import {
   checkPass,
   handleVerify,
   issuePass,
+  onProtectedHost,
+  openApiCors,
+  openQuota,
   preflight,
   requirePass,
   resetAccessKeyCache,
@@ -34,8 +38,8 @@ async function newPassJwk(kid = "rr-pass-test"): Promise<string> {
 
 async function makeEnv(overrides: Partial<EdgeEnv> = {}): Promise<EdgeEnv> {
   return {
-    PROTECTED_HOST: "c.reporecommender.com",
-    CORS_ORIGINS: "https://g.reporecommender.com",
+    PROTECTED_HOST: "reporecommender.com,c.reporecommender.com",
+    CORS_ORIGINS: "https://gcp.reporecommender.com",
     TURNSTILE_SITE_KEY: "site-key",
     TURNSTILE_SECRET: "turnstile-secret",
     PASS_SIGNING_JWK: await newPassJwk(),
@@ -52,31 +56,130 @@ function apiRequest(headers: Record<string, string> = {}, body?: string): Reques
 describe("CORS", () => {
   it("allows only the configured origin", async () => {
     const env = await makeEnv();
-    assert.equal(allowedOrigin(apiRequest({ origin: "https://g.reporecommender.com" }), env), "https://g.reporecommender.com");
+    assert.equal(allowedOrigin(apiRequest({ origin: "https://gcp.reporecommender.com" }), env), "https://gcp.reporecommender.com");
     assert.equal(allowedOrigin(apiRequest({ origin: "https://evil.example" }), env), null);
     assert.equal(allowedOrigin(apiRequest(), env), null);
   });
 
-  it("answers preflight for g. and refuses other origins", async () => {
+  it("answers preflight for gcp. and refuses other origins", async () => {
     const env = await makeEnv();
-    const ok = preflight(apiRequest({ origin: "https://g.reporecommender.com" }), env);
+    const ok = preflight(apiRequest({ origin: "https://gcp.reporecommender.com" }), env);
     assert.equal(ok.status, 204);
-    assert.equal(ok.headers.get("access-control-allow-origin"), "https://g.reporecommender.com");
+    assert.equal(ok.headers.get("access-control-allow-origin"), "https://gcp.reporecommender.com");
     assert.match(ok.headers.get("access-control-allow-headers") ?? "", /authorization/);
     assert.equal(preflight(apiRequest({ origin: "https://evil.example" }), env).status, 403);
+  });
+});
+
+describe("open API CORS on the gcp. API Worker", () => {
+  const openRequest = (path: string, method: string, headers: Record<string, string> = {}) =>
+    new Request("https://reporecommender-gcp.let-s-go-christo.workers.dev" + path, { method, headers, body: method === "POST" ? "{}" : undefined });
+  const routed = () => {
+    const calls: string[] = [];
+    const next = async () => {
+      calls.push("route");
+      return Response.json({ ok: true });
+    };
+    return { calls, next };
+  };
+
+  it("adds CORS for gcp. and answers its preflight without routing", async () => {
+    const env = await makeEnv();
+    const post = openRequest("/api/chat", "POST", { origin: "https://gcp.reporecommender.com" });
+    const a = routed();
+    const res = await openApiCors(post, new URL(post.url), env, a.next);
+    assert.deepEqual(a.calls, ["route"]);
+    assert.equal(res.headers.get("access-control-allow-origin"), "https://gcp.reporecommender.com");
+    assert.equal(res.headers.get("vary"), "Origin");
+
+    const options = openRequest("/api/chat", "OPTIONS", { origin: "https://gcp.reporecommender.com" });
+    const b = routed();
+    const pre = await openApiCors(options, new URL(options.url), env, b.next);
+    assert.equal(pre.status, 204);
+    assert.deepEqual(b.calls, []);
+  });
+
+  it("leaves every other caller exactly as before", async () => {
+    const env = await makeEnv();
+    const cases = [
+      openRequest("/api/chat", "POST"),
+      openRequest("/api/chat", "POST", { origin: "https://evil.example" }),
+      openRequest("/api/chat", "OPTIONS", { origin: "https://evil.example" }),
+      openRequest("/mcp", "POST", { origin: "https://gcp.reporecommender.com" }),
+    ];
+    for (const req of cases) {
+      const r = routed();
+      const res = await openApiCors(req, new URL(req.url), env, r.next);
+      assert.deepEqual(r.calls, ["route"], `${req.method} ${req.url}`);
+      assert.equal(res.headers.get("access-control-allow-origin"), null);
+    }
+  });
+});
+
+describe("protected hosts", () => {
+  it("covers production and the c. rollback, and nothing else", async () => {
+    const env = await makeEnv();
+    for (const host of ["reporecommender.com", "c.reporecommender.com"]) assert.ok(onProtectedHost(new URL(`https://${host}/api/chat`), env), host);
+    for (const host of ["gcp.reporecommender.com", "g.reporecommender.com", "reporecommender-gcp.let-s-go-christo.workers.dev", "localhost"]) {
+      assert.equal(onProtectedHost(new URL(`https://${host}/api/chat`), env), false, host);
+    }
+    assert.equal(onProtectedHost(new URL("https://reporecommender.com/"), { PROTECTED_HOST: undefined }), false);
+  });
+});
+
+describe("daily cap on the gcp. API", () => {
+  const fakeDb = (rows: Array<number | Error>) => {
+    const seen: unknown[][] = [];
+    const db = {
+      prepare: (_sql: string) => ({
+        bind: (...values: unknown[]) => ({
+          first: async () => {
+            seen.push(values);
+            const next = rows.shift();
+            if (next instanceof Error) throw next;
+            return { calls: next };
+          },
+        }),
+      }),
+    };
+    return { db, seen };
+  };
+
+  it("does nothing in production, where no cap is set", async () => {
+    const { db, seen } = fakeDb([1]);
+    assert.equal(await openQuota({}, db), null);
+    assert.equal(seen.length, 0);
+  });
+
+  it("counts per UTC day and answers 429 past the limit", async () => {
+    const { db, seen } = fakeDb([2, 3]);
+    const env = { OPEN_DAILY_LIMIT: "2" };
+    const now = new Date("2026-12-01T23:59:00Z");
+    assert.equal(await openQuota(env, db, now), null);
+    const over = await openQuota(env, db, now);
+    assert.equal(over?.status, 429);
+    assert.match(String(((await over!.json()) as { error: string }).error), /2 searches and chats/);
+    assert.deepEqual(seen, [["2026-12-01"], ["2026-12-01"]]);
+  });
+
+  it("fails closed when it cannot count", async () => {
+    const env = { OPEN_DAILY_LIMIT: "100" };
+    assert.equal((await openQuota(env, undefined))?.status, 503);
+    assert.equal((await openQuota({ OPEN_DAILY_LIMIT: "lots" }, fakeDb([1]).db))?.status, 503);
+    assert.equal((await openQuota(env, fakeDb([new Error("no table")]).db))?.status, 503);
   });
 });
 
 describe("pass", () => {
   it("issues an ES256 JWT that verifies, with a unique subject per pass", async () => {
     const env = await makeEnv();
-    const a = await issuePass(env, "g.reporecommender.com");
+    const a = await issuePass(env, "c.reporecommender.com");
     const b = await issuePass(env, "c.reporecommender.com");
     const claims = await checkPass(a.pass, env);
     assert.ok(claims);
-    assert.equal(claims.iss, "https://c.reporecommender.com");
+    assert.equal(claims.iss, "https://reporecommender.com");
     assert.equal(claims.aud, "reporecommender-api");
-    assert.equal(claims.solved_on, "g.reporecommender.com");
+    assert.equal(claims.solved_on, "c.reporecommender.com");
     assert.match(String(claims.sub), /^[0-9a-f-]{36}$/);
     assert.notEqual(claims.sub, (await checkPass(b.pass, env))?.sub);
     const header = JSON.parse(atob(a.pass.split(".")[0]!.replace(/-/g, "+").replace(/_/g, "/")));
@@ -139,25 +242,36 @@ describe("POST /api/verify", () => {
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
 
-  it("trades a good token solved on g. for a pass", async () => {
+  it("trades a good token solved on c. for a pass", async () => {
     const env = await makeEnv();
     const seen: Seen = {};
     const res = await handleVerify(
       verifyRequest({ turnstileToken: "tok" }),
       env,
-      siteverify({ success: true, hostname: "g.reporecommender.com", action: TURNSTILE_ACTION }, seen),
+      siteverify({ success: true, hostname: "c.reporecommender.com", action: TURNSTILE_ACTION }, seen),
     );
     assert.equal(res.status, 200);
     assert.deepEqual(seen, { secret: "turnstile-secret", response: "tok", remoteip: "203.0.113.7" });
     const { pass } = (await res.json()) as { pass: string };
-    assert.equal((await checkPass(pass, env))?.solved_on, "g.reporecommender.com");
+    assert.equal((await checkPass(pass, env))?.solved_on, "c.reporecommender.com");
   });
 
-  it("refuses tokens that failed, came from another host, or another action", async () => {
+  it("trades a token solved on production too", async () => {
+    const env = await makeEnv();
+    const ok = siteverify({ success: true, hostname: "reporecommender.com", action: TURNSTILE_ACTION });
+    const res = await handleVerify(verifyRequest({ turnstileToken: "tok" }), env, ok);
+    assert.equal(res.status, 200);
+    const { pass } = (await res.json()) as { pass: string };
+    assert.equal((await checkPass(pass, env))?.solved_on, "reporecommender.com");
+  });
+
+  it("refuses tokens that failed, came from another host (gcp. included), or another action", async () => {
     const env = await makeEnv();
     const cases = [
       { success: false, "error-codes": ["invalid-input-response"] },
       { success: true, hostname: "evil.example", action: TURNSTILE_ACTION },
+      { success: true, hostname: "g.reporecommender.com", action: TURNSTILE_ACTION },
+      { success: true, hostname: "gcp.reporecommender.com", action: TURNSTILE_ACTION },
       { success: true, hostname: "c.reporecommender.com", action: "login" },
     ];
     for (const result of cases) {

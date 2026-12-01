@@ -7,23 +7,28 @@ const statusEl = document.getElementById("status");
 const sourceEl = document.getElementById("source");
 const resultsEl = document.getElementById("results");
 
-// Cloudflare demo hosts. c.reporecommender.com serves these pages through
-// Cloudflare from a private Google Cloud VM. g.reporecommender.com serves them
-// straight from Google Cloud and calls the API on c. On both, a visitor solves
-// Turnstile once and gets a 12 hour pass that rides along on every API call.
-// reporecommender.com is not a demo host, so nothing below changes it.
-const DEMO_HOSTS = { "c.reporecommender.com": "", "g.reporecommender.com": "https://c.reporecommender.com" };
-const DEMO = Object.prototype.hasOwnProperty.call(DEMO_HOSTS, location.hostname);
-const API_BASE = DEMO ? DEMO_HOSTS[location.hostname] : "";
+// Hosts. reporecommender.com (production) and c.reporecommender.com (kept as a
+// rollback) serve these pages through Cloudflare from a private Google Cloud VM,
+// and a visitor solves Turnstile once for a 12 hour pass that rides along on
+// every API call. gcp.reporecommender.com is the unprotected copy. It serves the
+// pages straight from Google Cloud and calls its own API Worker, with no
+// Turnstile and no pass. Anywhere else, like local dev, calls the same-origin API.
+const PROTECTED_HOSTS = ["reporecommender.com", "c.reporecommender.com"];
+const OPEN_API_BASES = { "gcp.reporecommender.com": "https://reporecommender-gcp.let-s-go-christo.workers.dev" };
+const PROTECTED = PROTECTED_HOSTS.includes(location.hostname);
+const OPEN_COPY = Object.prototype.hasOwnProperty.call(OPEN_API_BASES, location.hostname);
+const DEMO = PROTECTED || OPEN_COPY;
+const API_BASE = OPEN_COPY ? OPEN_API_BASES[location.hostname] : "";
 const TURNSTILE_SITE_KEY = "0x4AAAAAAGaRwPqa1GiZYt1v";
 const PASS_KEY = "rr_pass";
 
-// POST JSON to the API. On demo hosts it adds the pass, getting one first if
-// needed, and runs Turnstile again once if the server says the pass is no good.
-// passive: never prompt for Turnstile, just skip the call (used for click events).
+// POST JSON to the API. On a protected host it adds the pass, getting one first
+// if needed, and runs Turnstile again once if the server says the pass is no good.
+// gcp. sends the call as is. passive: never prompt for Turnstile, just skip the
+// call (used for click events).
 async function postJson(path, body, opts = {}) {
   const headers = { "content-type": "application/json" };
-  if (DEMO) {
+  if (PROTECTED) {
     const pass = opts.passive ? storedPass() : await humanPass();
     if (!pass) return null;
     headers.authorization = "Bearer " + pass;
@@ -32,24 +37,21 @@ async function postJson(path, body, opts = {}) {
   try {
     res = await fetch(API_BASE + path, { method: "POST", headers, body: JSON.stringify(body), keepalive: Boolean(opts.keepalive) });
   } catch (err) {
-    // A block at the edge (rate limit, WAF, API Shield) comes back without CORS
-    // headers, so the browser only reports a failed fetch.
-    if (DEMO) {
-      clearPass();
-      throw new Error("Cloudflare blocked that request or it could not reach c.reporecommender.com. Wait a minute and try again.");
-    }
+    if (PROTECTED) clearPass();
+    if (DEMO) throw new Error("Could not reach the RepoRecommender API. Wait a minute and try again.");
     throw err;
   }
-  if (DEMO && res.status === 401 && !opts.retried && !opts.passive) {
+  if (PROTECTED && res.status === 401 && !opts.retried && !opts.passive) {
     clearPass();
     return postJson(path, body, { ...opts, retried: true });
   }
-  // On c. an edge block is same-origin, so it arrives as Cloudflare's HTML page.
-  // Show the status and Ray ID, which match the event in Security Events.
+  // On a protected host an edge block arrives as Cloudflare's HTML page. Show
+  // the status and Ray ID, which match the event in Security Events.
   if (DEMO && !res.ok && !(res.headers.get("content-type") || "").includes("application/json")) {
-    clearPass();
+    if (PROTECTED) clearPass();
     const ray = (res.headers.get("cf-ray") || "").split("-")[0];
-    throw new Error(`Cloudflare blocked that request (HTTP ${res.status}${ray ? ", Ray ID " + ray : ""}).`);
+    const what = PROTECTED ? "Cloudflare blocked that request" : "The API could not answer";
+    throw new Error(`${what} (HTTP ${res.status}${ray ? ", Ray ID " + ray : ""}).`);
   }
   return res;
 }
@@ -207,7 +209,7 @@ async function run(repoUrl, goal) {
   resultsEl.innerHTML = "";
 
   try {
-    if (DEMO && !storedPass()) {
+    if (PROTECTED && !storedPass()) {
       showStatus("One quick check that you're human, then the search starts.");
       await humanPass();
     }
